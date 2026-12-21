@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { setTimeout as delay } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Daemon, type Status } from "./src/daemon.ts";
@@ -10,8 +10,12 @@ const actions = ["login", "exit", "on", "off", "status", "ip", "logout"] as cons
 const enabledKey = Symbol.for("@euoao/pi-tailscale.enabled");
 const instance = globalThis as typeof globalThis & { [enabledKey]?: boolean };
 
+function displayName(value: string) {
+	return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}]/gu, "");
+}
+
 function label(s: Status) {
-	return s.exits.find(e => e.id === s.exit)?.name || s.exit || "none";
+	return displayName(s.exits.find(e => e.id === s.exit)?.name || s.exit || "none");
 }
 
 function details(s: Status, enabled: boolean) {
@@ -41,6 +45,8 @@ export default function tailscale(pi: ExtensionAPI) {
 		// Drop cached provider WebSockets from the previous route.
 		cleanupSessionResources(ctx.sessionManager.getSessionId());
 		if (on) {
+			await daemon.prepare();
+			if (closed) return;
 			restore = route(daemon.socket, pi.getSettings().httpIdleTimeoutMs);
 			instance[enabledKey] = true;
 		} else {
@@ -87,36 +93,28 @@ export default function tailscale(pi: ExtensionAPI) {
 	});
 
 	async function login(ctx: ExtensionCommandContext, s: Status) {
-		if (s.state !== "Running") {
-			s = await daemon.call("login");
-			for (let i = 0; i < 30 && !s.authURL && s.state !== "Running" && s.state !== "NeedsMachineAuth"; i++) {
-				await delay(300);
-				s = await daemon.call("login");
-			}
-			if (s.authURL) {
-				const url = new URL(s.authURL);
-				if (!["https://login.tailscale.com", "https://controlplane.tailscale.com", "https://tailscale.com"].includes(url.origin) || url.username || url.password) {
-					throw new Error("Unexpected Tailscale sign-in URL");
-				}
-				await ctx.ui.confirm("Tailscale login", `Open in a browser and confirm when signed in:\n${url.href}`, { blockedKind: "auth" });
-				s = await daemon.call("status");
-			}
-		}
-		return s;
+		if (s.state === "Running") return s;
+		s = await daemon.call("login");
+		if (!s.authURL) return s;
+		const url = new URL(s.authURL);
+		const allowed = ["https://login.tailscale.com", "https://controlplane.tailscale.com", "https://tailscale.com"];
+		if (!allowed.includes(url.origin) || url.username || url.password) throw new Error("Unexpected Tailscale sign-in URL");
+		await ctx.ui.confirm("Tailscale login", `Open in a browser and confirm when signed in:\n${url.href}`, { blockedKind: "auth" });
+		return daemon.call("status");
 	}
 
 	async function selectExit(ctx: ExtensionCommandContext, s: Status) {
 		if (s.state !== "Running") throw new Error("Sign in with /ts login first");
 		const exits = s.exits.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 		if (!exits.length) throw new Error("No approved exit nodes on this tailnet");
-		const choices = exits.map(e => `${e.id === s.exit ? "✓ " : ""}${e.name} · ${e.id}${e.online ? "" : " (offline)"}`);
+		const choices = exits.map(e => `${e.id === s.exit ? "✓ " : ""}${displayName(e.name)} · ${displayName(e.id)}${e.online ? "" : " (offline)"}`);
 		const choice = await ctx.ui.select("Shared Tailscale exit", choices);
 		if (!choice) return s;
 		const exit = exits[choices.indexOf(choice)];
 		if (!exit?.online) throw new Error("Exit node unavailable");
 		if (exit.id === s.exit && s.ready) return s;
 		s = await daemon.call("status");
-		if (!await ctx.ui.confirm(`Switch shared exit to ${exit.name}?`,
+		if (!await ctx.ui.confirm(`Switch shared exit to ${displayName(exit.name)}?`,
 			`${s.clients} Pi instance(s) connected. This interrupts existing proxied connections for all of them.`, { blockedKind: "permission" })) return s;
 		return daemon.call("exit", exit.id);
 	}
@@ -132,25 +130,20 @@ export default function tailscale(pi: ExtensionAPI) {
 			busy = true;
 			try {
 				let action: string | undefined = args.trim();
-				if (action === "off") {
-					await toggle(ctx, false);
-					footer(ctx);
-					return ctx.ui.notify("Tailscale routing off for this Pi", "info");
-				}
-				if (action === "on") {
-					await toggle(ctx, true);
-					footer(ctx);
-				}
-				let s = await daemon.attach();
-				if (!action) action = await ctx.ui.select(details(s, !!restore), actions.filter(a => a !== (restore ? "on" : "off")));
+				let s = action ? undefined : await daemon.attach();
+				if (s) action = await ctx.ui.select(details(s, !!restore), actions.filter(a => a !== (restore ? "on" : "off")));
 				if (!action) return;
+				if (action === "on" || action === "off") {
+					if (!ctx.isIdle()) throw new Error("Wait for Pi to finish the current request before changing routing");
+					await toggle(ctx, action === "on");
+					footer(ctx, s);
+					if (action === "off") return ctx.ui.notify("Tailscale routing off for this Pi", "info");
+				}
+				s ??= await daemon.attach();
 				switch (action) {
 					case "login": s = await login(ctx, s); break;
 					case "exit": s = await selectExit(ctx, s); break;
-					case "on": case "off":
-						await toggle(ctx, action === "on");
-						break;
-					case "status": break;
+					case "on": case "status": break;
 					case "logout":
 						if (!await ctx.ui.confirm("Sign out the shared Tailscale node?",
 							`${s.clients} Pi instance(s) connected. Proxied requests will be blocked until login and exit selection.`, { blockedKind: "permission" })) return;

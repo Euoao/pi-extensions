@@ -197,11 +197,13 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
 	d.mu.Lock()
 	s, err := d.node.snapshot(ctx, false)
-	epoch := d.epoch
-	d.mu.Unlock()
 	if err != nil || !s.Ready {
+		d.invalidate()
+		d.mu.Unlock()
 		return nil, errBlocked
 	}
+	epoch := d.epoch
+	d.mu.Unlock()
 	conn, err := d.node.dial(ctx, target)
 	if err != nil {
 		return nil, err
@@ -209,7 +211,8 @@ func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	// Selection or authorization may have changed during DNS and the TCP handshake.
-	if epoch != d.epoch {
+	s, err = d.node.snapshot(ctx, false)
+	if err != nil || !s.Ready || epoch != d.epoch {
 		conn.Close()
 		return nil, errBlocked
 	}

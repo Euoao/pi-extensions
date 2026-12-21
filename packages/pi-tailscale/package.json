@@ -18,7 +18,7 @@
   "scripts": {
     "build": "cd helper && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o ../bin/pi-tailscale .",
     "prepack": "npm run build",
-    "test": "node --test test/*.test.mjs && cd helper && go test ./..."
+    "test": "node --test test/*.test.mjs && cd helper && go test -count=1 ./..."
   },
   "dependencies": { "undici": "8.12.4" },
   "peerDependencies": {

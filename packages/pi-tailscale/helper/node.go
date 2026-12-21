@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -105,11 +106,33 @@ func (n *node) snapshot(ctx context.Context, login bool) (status, error) {
 		return status{}, err
 	}
 	if login && (st.BackendState == "NeedsLogin" || st.BackendState == "Stopped") && st.AuthURL == "" {
-		if _, err := n.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{WantRunning: true}, WantRunningSet: true}); err != nil {
+		// Logout replaces the entire profile, including the coordination server and hostname.
+		prefs, err := n.client.GetPrefs(ctx)
+		if err != nil {
 			return status{}, err
+		}
+		if !prefs.WantRunning || prefs.Hostname != n.server.Hostname {
+			prefs = ipn.NewPrefs()
+			prefs.Hostname, prefs.ControlURL = n.server.Hostname, n.server.ControlURL
+			prefs.WantRunning, prefs.ShieldsUp = true, true
+			if err := n.client.Start(ctx, ipn.Options{UpdatePrefs: prefs}); err != nil {
+				return status{}, err
+			}
 		}
 		if err := n.client.StartLoginInteractive(ctx); err != nil {
 			return status{}, err
+		}
+		// Poll the existing attempt; restarting interactive login can cancel a slow registration.
+		for st.AuthURL == "" && st.BackendState != "Running" && st.BackendState != "NeedsMachineAuth" {
+			select {
+			case <-ctx.Done():
+				return status{}, errors.New("sign-in timed out; retry /ts login")
+			case <-time.After(200 * time.Millisecond):
+			}
+			st, err = n.client.Status(ctx)
+			if err != nil {
+				return status{}, err
+			}
 		}
 	}
 	if st.BackendState == "Running" && st.Self != nil && st.Self.ID != "" && st.Self.ID != n.self {
@@ -124,6 +147,11 @@ func (n *node) snapshot(ctx context.Context, login bool) (status, error) {
 		if err := n.apply(ctx, n.exit); err != nil {
 			return status{}, err
 		}
+		st, err = n.client.Status(ctx)
+		if err != nil {
+			return status{}, err
+		}
+		s = describe(st, n.exit)
 	}
 	if login {
 		s.AuthURL = st.AuthURL
@@ -159,6 +187,34 @@ func (n *node) logout(ctx context.Context) error {
 
 var errBlocked = errors.New("no usable Tailscale exit route")
 
+func (n *node) resolve(ctx context.Context, host string) []netip.Addr {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{ip}
+	}
+	name, err := dnsname.ToFQDN(host)
+	if err != nil || !n.server.Sys().DNSManager.Get().Resolver().HasConfiguredRouteFor(name) {
+		return nil
+	}
+	// Query Tailscale directly: Server.LookupIP may retry on the host during route changes.
+	var ips []netip.Addr
+	for _, family := range []string{"A", "AAAA"} {
+		wire, _, err := n.client.QueryDNS(ctx, name.WithTrailingDot(), family)
+		var msg dnsmessage.Message
+		if err != nil || msg.Unpack(wire) != nil || msg.RCode != dnsmessage.RCodeSuccess {
+			continue
+		}
+		for _, rr := range msg.Answers {
+			switch data := rr.Body.(type) {
+			case *dnsmessage.AResource:
+				ips = append(ips, netip.AddrFrom4(data.A))
+			case *dnsmessage.AAAAResource:
+				ips = append(ips, netip.AddrFrom16(data.AAAA))
+			}
+		}
+	}
+	return ips
+}
+
 func (n *node) dial(ctx context.Context, target string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil || host == "" {
@@ -168,21 +224,9 @@ func (n *node) dial(ctx context.Context, target string) (net.Conn, error) {
 	if err != nil || p == 0 {
 		return nil, errBlocked
 	}
-	sys := n.server.Sys()
-	if _, err := netip.ParseAddr(host); err != nil {
-		name, err := dnsname.ToFQDN(host)
-		if err != nil || !sys.DNSManager.Get().Resolver().HasConfiguredRouteFor(name) {
-			return nil, errBlocked
-		}
-		host = name.WithTrailingDot()
-	}
-	ips, err := n.server.LookupIP(ctx, "ip", host)
-	if err != nil {
-		return nil, err
-	}
-	d := sys.Dialer.Get()
+	d := n.server.Sys().Dialer.Get()
 	var targets []netip.AddrPort
-	for _, ip := range ips {
+	for _, ip := range n.resolve(ctx, host) {
 		ip = ip.Unmap()
 		if ip.Zone() == "" && ip.IsGlobalUnicast() && !ip.IsPrivate() && !tsaddr.IsTailscaleIP(ip) && d.UseNetstackForIP(ip) {
 			targets = append(targets, netip.AddrPortFrom(ip, uint16(p)))

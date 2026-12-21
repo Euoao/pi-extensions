@@ -1,0 +1,110 @@
+// Called by TestPiExit with an isolated agent directory and in-process test tailnet.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const home = process.argv[2];
+assert.ok(home && home === process.env.HOME && process.env.NODE_EXTRA_CA_CERTS === join(home, "cert.pem"), "Run via go test");
+const extension = fileURLToPath(new URL("../", import.meta.url));
+const reload = join(home, "reload.ts");
+await writeFile(reload, `export default pi => pi.registerCommand("test-reload", { handler: (_, ctx) => ctx.reload() });`, { flag: "wx" });
+await writeFile(join(home, "settings.json"), JSON.stringify({ retry: { enabled: false }, cacheWarming: "off" }), { flag: "wx" });
+await writeFile(join(home, "models.json"), JSON.stringify({
+	providers: { example: { baseUrl: "https://model.example.com/v1", apiKey: "dummy", api: "openai-responses", models: [{ id: "mock" }] } },
+}), { flag: "wx" });
+
+function start() {
+	const proc = spawn("pi", ["--agent-dir", home, "--offline", "--mode", "rpc", "--no-session", "-ne", "-ns", "-nt", "-np", "-nc",
+		"--no-themes", "--model", "example/mock", "-e", extension, "-e", reload], { cwd: home, stdio: ["pipe", "pipe", "inherit"] });
+	const send = value => proc.stdin.write(JSON.stringify(value) + "\n");
+	async function* events() {
+		let buf = "";
+		for await (const data of proc.stdout.setEncoding("utf8")) {
+			buf += data;
+			while (buf.includes("\n")) {
+				const i = buf.indexOf("\n");
+				const line = buf.slice(0, i);
+				buf = buf.slice(i + 1);
+				yield JSON.parse(line);
+			}
+		}
+	}
+	const stream = events();
+	async function prompt(message, exit, confirmed = true) {
+		const newSession = message === "new_session";
+		send(newSession ? { type: "new_session" } : { type: "prompt", message });
+		let result = "";
+		let asked = false;
+		for (;;) {
+			const { value: e } = await stream.next();
+			assert.ok(e, `Pi closed during ${message}`);
+			if (e.type === "extension_error") assert.fail(e.error);
+			if (e.method === "select") {
+				const value = e.options.find(o => o.includes(exit));
+				assert.ok(value, `missing ${exit} in ${e.options}`);
+				send({ type: "extension_ui_response", id: e.id, value });
+			}
+			if (e.method === "confirm") {
+				assert.match(e.message, /2 Pi instance/);
+				asked = true;
+				send({ type: "extension_ui_response", id: e.id, confirmed });
+			}
+			if (e.method === "notify") {
+				assert.notEqual(e.notifyType, "error", e.message);
+				result = e.message;
+			}
+			if (e.type === "response") {
+				assert.ok(e.success, e.error);
+				if (newSession) return assert.equal(e.data.cancelled, false);
+				if (message.startsWith("/")) {
+					assert.equal(e.data.disposition, "handled");
+					if (exit || message === "/ts logout") assert.ok(asked);
+					return result;
+				}
+			}
+			if (e.assistantMessageEvent?.type === "text_delta") result += e.assistantMessageEvent.delta;
+			if (e.type === "message_end" && e.message.stopReason === "error") result = e.message.errorMessage;
+			if (e.type === "agent_settled") return result;
+		}
+	}
+	return { prompt, async close() {
+		if (proc.exitCode !== null) return;
+		const done = once(proc, "exit");
+		proc.stdin.end();
+		await done;
+	} };
+}
+
+const a = start(), b = start();
+try {
+	await Promise.all([a.prompt("/ts status"), b.prompt("/ts status")]);
+	assert.match(await a.prompt("/ts login"), /Running.*2 Pi instance/);
+	assert.match(await a.prompt("/ts on"), /blocked/);
+	assert.match(await a.prompt("blocked"), /error|failed/i);
+	assert.match(await a.prompt("/ts exit", "tokyo"), /Exit: tokyo/);
+	assert.equal(await a.prompt("stream"), "tokyo");
+	assert.equal(await b.prompt("untouched"), "original");
+	await b.prompt("/ts on");
+	assert.equal(await b.prompt("same exit"), "tokyo");
+	await b.prompt("/ts exit", "london", false);
+	assert.equal(await a.prompt("cancel"), "tokyo");
+	await b.prompt("/ts exit", "london");
+	assert.equal(await a.prompt("switch"), "london");
+	await a.prompt("/test-reload");
+	assert.equal(await a.prompt("reload"), "london");
+	await a.prompt("new_session");
+	assert.match(await a.prompt("/ts status"), /This Pi: on\n.*2 Pi instance/);
+	assert.equal(await a.prompt("after session replacement"), "london");
+	await a.prompt("/ts off");
+	assert.equal(await a.prompt("restore"), "original");
+	assert.equal(await b.prompt("still routed"), "london");
+	await a.prompt("/ts logout", undefined, false);
+	assert.equal(await b.prompt("still signed in"), "london");
+	await a.prompt("/ts logout");
+	assert.match(await b.prompt("blocked again"), /error|failed/i);
+} finally {
+	await Promise.all([a.close(), b.close()]);
+}

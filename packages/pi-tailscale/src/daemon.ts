@@ -40,13 +40,17 @@ export class Daemon {
 		this.agent.destroy();
 	}
 
-	async attach() {
+	async prepare() {
 		if (Buffer.byteLength(this.socket) > 107) throw new Error("Pi agent directory is too long for a Unix socket");
 		await mkdir(this.dir, { recursive: true, mode: 0o700 });
 		const info = await lstat(this.dir);
 		if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
 			throw new Error(`Expected a private directory owned by you (0700): ${this.dir}`);
 		}
+	}
+
+	async attach() {
+		await this.prepare();
 		try {
 			return await this.call("status");
 		} catch (error) {
