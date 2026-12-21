@@ -1,0 +1,32 @@
+name: Publish pi-command-browser to npm
+
+on:
+  push:
+    tags: ['pi-command-browser@*']
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Verify package name and release version
+        run: |
+          node <<'NODE'
+          const { name, version } = require('./packages/pi-command-browser/package.json');
+          if (name !== 'pi-command-browser' || !/^\d+\.\d+\.\d+$/.test(version) || process.env.GITHUB_REF_NAME !== `${name}@${version}`) {
+            throw new Error(`Expected a stable release tag matching ${name}@${version}`);
+          }
+          NODE
+      - run: npm test -w pi-command-browser
+      - run: npm publish -w pi-command-browser --access public

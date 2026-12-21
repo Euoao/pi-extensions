@@ -17,12 +17,16 @@ The example assumes `pi-usage` is loaded. Your list comes from `pi.getCommands()
 From a terminal with Pi installed:
 
 ```sh
-git clone https://github.com/Euoao/pi-extensions.git
-cd pi-extensions/packages/pi-command-browser
-pi install "$PWD"
+pi install npm:pi-command-browser
 ```
 
-Run `/reload` in an existing Pi session. Keep the checkout in place: Pi loads the package directly from it.
+In an existing Pi session, run `/reload`, then `/commands`. If you previously installed from source, run `pi remove "$PWD"` in the package directory before installing from npm to avoid loading two copies.
+
+| Action | Terminal command |
+| --- | --- |
+| Try once without changing Pi settings | `pi -e npm:pi-command-browser` |
+| Update | `pi update npm:pi-command-browser` |
+| Remove | `pi remove npm:pi-command-browser` |
 
 ## Find a command
 
@@ -86,13 +90,13 @@ The footer shows the failure reason. No diagnostic log is written, and raw provi
 | `Invalid model JSON` or `Invalid translation entries` | Retry on one plugin. If it keeps failing, select another model. |
 | `Cache read failed` or `Cache write failed` | Check the permissions and free space for `translations/`. If only the write failed, translations are visible but may not survive a restart. |
 
-## Remove or test
-
-From `packages/pi-command-browser/`:
+## Local development
 
 ```sh
-pi remove "$PWD"   # Unregister the local package; keep the source
+git clone https://github.com/Euoao/pi-extensions.git
+cd pi-extensions/packages/pi-command-browser
 npm test           # Run the tests with Node.js 24
+pi -e .            # Try the local source for one session
 ```
 
 Tests use temporary directories and a mock translation model. No API key is required.

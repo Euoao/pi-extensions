@@ -17,12 +17,16 @@
 安装 Pi 后，在终端中执行：
 
 ```sh
-git clone https://github.com/Euoao/pi-extensions.git
-cd pi-extensions/packages/pi-command-browser
-pi install "$PWD"
+pi install npm:pi-command-browser
 ```
 
-如果 Pi 已经打开，执行 `/reload`。Pi 直接从本地目录加载插件，安装后请保留仓库。
+如果 Pi 已经打开，先执行 `/reload`，再输入 `/commands`。如果之前从本地源码安装过，请先在插件目录执行 `pi remove "$PWD"`，避免重复加载。
+
+| 操作 | 终端命令 |
+| --- | --- |
+| 临时试用，不写入 Pi 配置 | `pi -e npm:pi-command-browser` |
+| 更新 | `pi update npm:pi-command-browser` |
+| 卸载 | `pi remove npm:pi-command-browser` |
 
 ## 查找命令
 
@@ -86,13 +90,13 @@ pi install "$PWD"
 | `Invalid model JSON` 或 `Invalid translation entries` | 先对单个插件重试；仍失败则换模型。 |
 | `Cache read failed` 或 `Cache write failed` | 检查 `translations/` 的权限和磁盘空间。仅写入失败时，译文仍可查看，但重启后可能需要重译。 |
 
-## 卸载或测试
-
-在 `packages/pi-command-browser/` 目录下按需执行：
+## 本地开发
 
 ```sh
-pi remove "$PWD"   # 从 Pi 卸载本地插件，保留源码
+git clone https://github.com/Euoao/pi-extensions.git
+cd pi-extensions/packages/pi-command-browser
 npm test           # 使用 Node.js 24 运行测试
+pi -e .            # 临时加载本地源码
 ```
 
 测试使用临时目录和模拟翻译模型，不需要 API Key。

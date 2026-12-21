@@ -10,32 +10,31 @@
 
 ## Quick start
 
-With `git` and `pi` on your `PATH`, run these commands in a terminal:
+With Pi installed, install the extension from [npm](https://www.npmjs.com/package/pi-command-browser). No checkout is needed:
+
+```sh
+pi install npm:pi-command-browser
+```
+
+In an existing Pi session, run `/reload`, then `/commands`. If you just started Pi, go straight to `/commands`.
+
+| Action | Terminal command |
+| --- | --- |
+| Try once without changing Pi settings | `pi -e npm:pi-command-browser` |
+| Update | `pi update npm:pi-command-browser` |
+| Remove | `pi remove npm:pi-command-browser` |
+
+### Install from source for development
+
+To edit the source, install the local package instead. Do not install both the npm and local versions.
 
 ```sh
 git clone https://github.com/Euoao/pi-extensions.git
 cd pi-extensions
 pi install "$PWD/packages/pi-command-browser"
-pi list
 ```
 
-In an existing Pi session, run `/reload`, then `/commands`. If you just started Pi, go straight to `/commands`.
-
-> Install the **package directory**, not the repository root. Pi loads the files from your checkout, so keep it in place. The root is a private npm workspace, not a Pi package.
-
-### Try it without installing
-
-From the repository root, start a temporary Pi session with the extension loaded:
-
-```sh
-pi -e ./packages/pi-command-browser
-```
-
-This does not add the package to your Pi settings. Skip this step if you already installed it.
-
-### Update or remove
-
-Run these from the repository root, then use `/reload` in any open Pi session.
+Pi loads the package subdirectory directly, so keep the checkout in place. Run these commands from the repository root, then use `/reload` in any open Pi session.
 
 | Action | Terminal command |
 | --- | --- |
@@ -55,13 +54,3 @@ npm pack -w pi-command-browser --dry-run     # Inspect the files that would ship
 ```
 
 To add an extension, create `packages/<name>/` with its own `package.json`, README, source, and tests. Declare the entry point in `pi.extensions`, list the files to ship in `files`, and put Pi-provided modules in `peerDependencies`. See the [pi-command-browser manifest](./packages/pi-command-browser/package.json) for a working example.
-
-### Release one package
-
-Verify the npm package name, ownership, license, and target registry before publishing. Bump only the package's `version`, run its tests, and inspect the dry run. To publish that workspace alone:
-
-```sh
-npm publish -w pi-command-browser --access public
-```
-
-Use package-specific Git tags such as `pi-command-browser@0.1.0` so other extensions can ship independently.
