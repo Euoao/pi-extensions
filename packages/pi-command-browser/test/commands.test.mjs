@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import register, { searchCommands } from "../index.ts";
-import { cleanTranslationCache, configureTranslation, readTranslation, translate } from "../src/i18n.ts";
+import { cleanTranslationCache, readTranslation, showSettings, translate } from "../src/i18n.ts";
 
 const pkg = { origin: "package", source: "npm:@example/pi-usage" };
 const commands = [
@@ -21,11 +21,14 @@ assert.deepEqual(searchCommands(groups, "show"), [[pkg.source, [commands[0]]]]);
 assert.deepEqual(searchCommands(groups, "missing"), []);
 assert.deepEqual(searchCommands(groups, " "), groups);
 
-let command, text;
+const registered = new Map();
 register({
 	getCommands: () => commands,
-	registerCommand(name, spec) { assert.equal(name, "commands"); command = spec; },
+	registerCommand(name, spec) { registered.set(name, spec); },
 });
+assert.deepEqual([...registered.keys()].sort(), ["commands", "commands-settings"]);
+const command = registered.get("commands");
+let text;
 const ctx = { mode: "rpc", ui: { notify(message) { text = message; } } };
 await command.handler("", ctx);
 assert.match(text, /\/tmp\/a.ts \(1\)\n  \/fast:2/);
@@ -34,15 +37,17 @@ assert.doesNotMatch(text, /hidden/);
 await command.handler("  PI-usage  ", ctx);
 assert.equal(text, "npm:@example/pi-usage (2)\n  /fast:1\n  /usage  Show usage");
 assert.match(command.description, /^Browse extension commands/);
-assert.deepEqual(command.getArgumentCompletions("").map(c => c.value).sort(), ["/tmp/a.ts", "/tmp/b.ts", "clean", pkg.source, "setting"]);
-assert.match(command.getArgumentCompletions("").find(c => c.value === "setting").description, /translation model/);
+assert.deepEqual(command.getArgumentCompletions("").map(c => c.value).sort(), ["/tmp/a.ts", "/tmp/b.ts", pkg.source]);
 assert.equal(command.getArgumentCompletions("pi-usage"), null);
 commands.splice(0, 2);
 await command.handler("pi-usage", ctx);
 assert.match(text, /No matching extension commands/);
-await command.handler("setting", ctx);
-assert.match(text, /TUI/);
-await command.handler("clean", ctx);
+for (const keyword of ["setting", "clean"]) {
+	commands.push({ source: "extension", name: keyword, sourceInfo: { ...pkg, source: `npm:${keyword}-tools` } });
+	await command.handler(keyword, ctx);
+	assert.equal(text, `npm:${keyword}-tools (1)\n  /${keyword}`);
+}
+await registered.get("commands-settings").handler("", ctx);
 assert.match(text, /TUI/);
 
 const dir = mkdtempSync(join(tmpdir(), "commands-test-"));
@@ -51,21 +56,41 @@ const model = { provider: "test", id: "local/model" };
 const config = { provider: model.provider, model: model.id, language: "简体中文" };
 try {
 	assert.equal(readTranslation(path), undefined);
+	const cacheDir = join(dir, "pi-command-browser", "translations");
 	const setup = {
 		modelRegistry: { getAvailable: () => [model] },
-		ui: { select: async () => "test/local/model", input: async () => config.language, notify() {} },
+		ui: { select: async (_title, options) => options[0], input: async () => config.language, notify() {} },
 	};
-	await configureTranslation(setup, path);
+	const open = () => showSettings(setup, { path, cacheDir, current: readTranslation(path) });
+	await open();
 	assert.deepEqual(readTranslation(path), config);
 	setup.ui.input = async () => undefined;
-	await configureTranslation(setup, path, config);
+	await open();
 	assert.deepEqual(readTranslation(path), config);
-	setup.ui.select = async (_title, options) => {
-		assert.equal(options[0], "Turn off translation");
-		return options[0];
+	let action;
+	setup.ui.select = async (title, options) => {
+		assert.match(title, /test\/local\/model → 简体中文/);
+		assert.deepEqual(options, ["Configure translation", "Turn off translation", "Clear translation cache"]);
+		return action;
 	};
-	await configureTranslation(setup, path, config);
+	await open();
+	assert.deepEqual(readTranslation(path), config);
+	mkdirSync(cacheDir);
+	const file = join(cacheDir, "c".repeat(64) + ".json");
+	writeFileSync(file, "{}");
+	action = "Clear translation cache";
+	setup.ui.confirm = async () => false;
+	await open();
+	assert.ok(existsSync(file));
+	setup.ui.confirm = async () => true;
+	await open();
+	assert.ok(!existsSync(file));
+	assert.deepEqual(readTranslation(path), config);
+	writeFileSync(file, "{}");
+	action = "Turn off translation";
+	await open();
 	assert.equal(readTranslation(path), undefined);
+	assert.ok(existsSync(file));
 	writeFileSync(path, "{}");
 	assert.throws(() => readTranslation(path));
 } finally {

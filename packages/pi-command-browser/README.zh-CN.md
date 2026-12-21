@@ -28,8 +28,7 @@ pi install npm:@euoao/pi-command-browser
 | --- | --- |
 | `/commands` | 打开总览，按插件分组显示命令。 |
 | `/commands <关键词>` | 按插件名筛选，不区分大小写。 |
-| `/commands setting` | 选择翻译模型和目标语言，或关闭翻译。 |
-| `/commands clean` | 确认后清空所有插件、模型和语言的翻译缓存，保留设置。 |
+| `/commands-settings` | 查看翻译状态、配置或关闭翻译、清空翻译缓存。 |
 
 **记得命令，忘了它属于哪个插件？** 打开 `/commands`，按 `/`，输入命令名或说明中的关键词，按 `Enter` 保留搜索结果。选中插件后再按一次 `Enter`，即可查看这个插件的**全部命令**，包括没有命中搜索的命令。按 `q` 返回时，会恢复原来的搜索词和滚动位置。
 
@@ -51,7 +50,7 @@ pi install npm:@euoao/pi-command-browser
 
 翻译**默认关闭**。浏览和搜索命令不需要调用模型。
 
-1. 执行 `/commands setting`，选择已接入 Pi 的模型。这个选择不会切换当前对话模型。
+1. 执行 `/commands-settings`，选择 **Configure translation**，再选择已接入 Pi 的模型。这个选择不会切换当前对话模型。
 2. 输入目标语言，例如 `简体中文`、`English` 或 `ja`。
 3. 打开 `/commands`，按 `t` 查看译文，再按一次切回原文。按 `r` 或点击 **[r Retranslate]** 可跳过缓存。
 
@@ -70,7 +69,7 @@ pi install npm:@euoao/pi-command-browser
 
 打开 `/commands` 浮窗时，每 24 小时最多检查一次缓存。只有**超过 30 天未使用，且所属插件不在当前会话的完整扩展命令列表中**的缓存才会自动删除。按插件名筛选不影响判断。已加载插件的所有模型和语言缓存都会保留。
 
-要立即清空所有译文，请执行 `/commands clean`；下次翻译可能产生模型费用。
+在 `/commands-settings` 中选择 **Turn off translation** 可关闭翻译，保留缓存。选择 **Clear translation cache** 并确认后，会清空所有插件、模型和语言的译文，保留设置。下次翻译可能产生模型费用。按 `Esc` 取消。
 
 ### 排查翻译失败
 
@@ -78,7 +77,7 @@ pi install npm:@euoao/pi-command-browser
 
 | 面板提示 | 怎么排查 |
 | --- | --- |
-| `Model not found` | 执行 `/commands setting`，重新选择可用模型。 |
+| `Model not found` | 执行 `/commands-settings`，重新选择可用模型。 |
 | `Model request failed` | 在 Pi 里试用同一个模型，检查凭证、服务地址、网络和额度。 |
 | `Translation timed out` 或 `Model output truncated` | 进入插件详情，每次只翻译一个插件。 |
 | `Invalid model JSON` 或 `Invalid translation entries` | 先对单个插件重试；仍失败则换模型。 |

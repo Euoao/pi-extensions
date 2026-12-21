@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
-import { cleanTranslationCache, configureTranslation, readTranslation, translate, TranslationError, type CommandGroups, type TranslationSettings, type Translations } from "./src/i18n.ts";
+import { cleanTranslationCache, readTranslation, showSettings, translate, TranslationError, type CommandGroups, type TranslationSettings, type Translations } from "./src/i18n.ts";
 import type { ExtensionAPI, ExtensionCommandContext, SlashCommandInfo, Theme } from "@earendil-works/pi-coding-agent";
 
 function pluginName({ sourceInfo }: SlashCommandInfo) {
@@ -238,6 +238,19 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 	}, { overlay: true, overlayOptions: { anchor: "center", width: 100, margin: { left: 2, right: 2 } } });
 }
 
+async function loadSettings(ctx: ExtensionCommandContext) {
+	const { getAgentDir } = await import("@earendil-works/pi-coding-agent");
+	const directory = join(getAgentDir(), "pi-command-browser");
+	const path = join(directory, "settings.json");
+	let current;
+	try {
+		current = readTranslation(path);
+	} catch {
+		ctx.ui.notify(`Translation disabled. Check settings: ${path}`, "warning");
+	}
+	return { path, cacheDir: join(directory, "translations"), current };
+}
+
 export default function (pi: ExtensionAPI) {
 	function groups() {
 		const commands = pi.getCommands().filter((cmd) => cmd.source === "extension");
@@ -245,50 +258,32 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("commands", {
-		description: "Browse extension commands by plugin; /commands [plugin] filters, /commands setting configures translations, /commands clean clears cached translations.",
+		description: "Browse extension commands by plugin. Use /commands <keyword> to filter by plugin name.",
 		getArgumentCompletions(prefix) {
 			// Enter accepts an argument suggestion instead of submitting a partial search.
 			if (prefix) return null;
-			const items = groups().map(([name, cmds]) => ({
+			return groups().map(([name, cmds]) => ({
 				value: name, label: name, description: `${cmds.length} commands`,
 			}));
-			items.unshift(
-				{ value: "setting", label: "setting", description: "Configure the translation model and target language, or disable translations" },
-				{ value: "clean", label: "clean", description: "Clear all cached translations, keeping settings" },
-			);
-			return items;
 		},
 		async handler(args, ctx) {
-			const configure = args.trim() === "setting";
-			const clean = args.trim() === "clean";
-			if (ctx.mode !== "tui") {
-				if (clean) return ctx.ui.notify("Clear cached translations in the TUI.", "warning");
-				if (configure) return ctx.ui.notify("Configure translation in the TUI.", "warning");
-				return showCommands(ctx, groups(), args);
-			}
-			const { getAgentDir } = await import("@earendil-works/pi-coding-agent");
-			const directory = join(getAgentDir(), "pi-command-browser");
-			const cacheDir = join(directory, "translations");
-			if (clean && !await ctx.ui.confirm("Clear all cached translations?", "This affects all plugins, models and languages. Settings will be kept.")) return;
-			const plugins = clean || configure ? [] : groups();
-			if (!configure) {
-				try {
-					const removed = cleanTranslationCache(cacheDir, clean ? "all" : new Set(plugins.map(([name]) => name)));
-					if (clean) return ctx.ui.notify(`Translation cache files removed: ${removed}`, "info");
-				} catch {
-					ctx.ui.notify(`Cache cleanup failed. Check ${cacheDir}`, "warning");
-					if (clean) return;
-				}
-			}
-			const settingsPath = join(directory, "settings.json");
-			let config;
+			const plugins = groups();
+			if (ctx.mode !== "tui") return showCommands(ctx, plugins, args);
+			const { cacheDir, current } = await loadSettings(ctx);
 			try {
-				config = readTranslation(settingsPath);
+				cleanTranslationCache(cacheDir, new Set(plugins.map(([name]) => name)));
 			} catch {
-				ctx.ui.notify(`Translation disabled. Check settings: ${settingsPath}`, "warning");
+				ctx.ui.notify(`Cache cleanup failed. Check ${cacheDir}`, "warning");
 			}
-			if (configure) return configureTranslation(ctx, settingsPath, config);
-			return showCommands(ctx, plugins, args, config && { ...config, cacheDir });
+			return showCommands(ctx, plugins, args, current && { ...current, cacheDir });
+		},
+	});
+
+	pi.registerCommand("commands-settings", {
+		description: "Configure command description translation or clear the translation cache.",
+		async handler(_args, ctx) {
+			if (ctx.mode !== "tui") return ctx.ui.notify("Open Command Browser settings in the TUI.", "warning");
+			return showSettings(ctx, await loadSettings(ctx));
 		},
 	});
 }

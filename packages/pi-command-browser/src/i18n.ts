@@ -76,23 +76,38 @@ export function readTranslation(path: string): Translation | undefined {
 	}
 }
 
-export async function configureTranslation(ctx: ExtensionCommandContext, path: string, current?: Translation) {
-	const models = ctx.modelRegistry.getAvailable();
-	const labels = models.map(m => `${m.provider}/${m.id}`);
+export async function showSettings(ctx: ExtensionCommandContext, { path, cacheDir, current }: {
+	path: string; cacheDir: string; current?: Translation;
+}) {
 	const status = current ? `${current.provider}/${current.model} → ${current.language}` : "Off";
-	const hint = models.length ? "t translates new or changed descriptions. r retranslates all in scope. Model calls may cost money." : "No models available. Use /login or configure models.json.";
+	const configure = "Configure translation";
 	const disable = "Turn off translation";
-	const choice = await ctx.ui.select(`Description translation · ${status}\n${hint}`, [disable, ...labels]);
-	if (!choice) return;
+	const clear = "Clear translation cache";
+	const action = await ctx.ui.select(`Command Browser Settings\nTranslation: ${status}`, [configure, disable, clear]);
+	if (action === clear) {
+		if (!await ctx.ui.confirm("Clear all cached translations?", "This affects all plugins, models and languages. Settings will be kept.")) return;
+		try {
+			const removed = cleanTranslationCache(cacheDir, "all");
+			ctx.ui.notify(`Translation cache files removed: ${removed}`, "info");
+		} catch {
+			ctx.ui.notify(`Cache cleanup failed. Check ${cacheDir}`, "warning");
+		}
+		return;
+	}
 	let config: Translation | undefined;
-	if (choice !== disable) {
+	if (action === configure) {
+		const models = ctx.modelRegistry.getAvailable();
+		if (!models.length) return ctx.ui.notify("No models available. Use /login or configure models.json.", "warning");
+		const labels = models.map(m => `${m.provider}/${m.id}`);
+		const choice = await ctx.ui.select("Translation model · Model calls may cost money.", labels);
+		if (!choice) return;
 		const model = models[labels.indexOf(choice)];
 		if (!model) return;
 		const language = (await ctx.ui.input("Target language", "e.g. English, ja, 简体中文"))?.trim();
 		if (!language) return;
 		if (!validLanguage(language)) return ctx.ui.notify("Enter a language name or code (up to 64 characters).", "warning");
 		config = { provider: model.provider, model: model.id, language };
-	}
+	} else if (action !== disable) return;
 	try {
 		writeJson(path, { enabled: !!config, ...config });
 	} catch {

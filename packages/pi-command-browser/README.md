@@ -28,8 +28,7 @@ In an existing Pi session, run `/reload`, then `/commands`.
 | --- | --- |
 | `/commands` | Open the overview, grouped by plugin. |
 | `/commands <keyword>` | Filter by plugin name, ignoring case. |
-| `/commands setting` | Choose a translation model and target language, or turn translation off. |
-| `/commands clean` | Confirm to clear cached translations for all plugins, models, and languages. Settings are kept. |
+| `/commands-settings` | View translation status, configure or disable translation, or clear cached translations. |
 
 **Know the command but not the plugin?** Open `/commands`, press `/`, type part of a command name or description, and press `Enter` to keep the results. Select a plugin and press `Enter` again to see **all** its commands, including those that did not match. Press `q` to return to the same search and scroll position.
 
@@ -51,7 +50,7 @@ Search matches plugin names, command names, descriptions, and translations alrea
 
 Translation is **off by default**. Browsing and searching never require a model call.
 
-1. Run `/commands setting` and select a model already available in Pi. This does not switch your chat model.
+1. Run `/commands-settings`, choose **Configure translation**, then select a model already available in Pi. This does not switch your chat model.
 2. Enter a target language, for example `简体中文`, `English`, or `ja`.
 3. Open `/commands` and press `t` to view translations. Press `t` again for the originals. Use `r` or click **[r Retranslate]** to bypass the cache.
 
@@ -70,7 +69,7 @@ The cache survives restarts. `t` requests only new or changed descriptions. Each
 
 Opening the `/commands` overlay checks the cache at most once every 24 hours. It removes a file only if **it has been unused for more than 30 days and its plugin is absent from the session's full list of extension commands**. Filtering by plugin name does not affect cleanup. Loaded plugins keep their translations across all models and languages.
 
-Run `/commands clean` to clear all translations now. Translating again may incur model charges.
+In `/commands-settings`, choose **Turn off translation** to disable translation without deleting the cache. Choose **Clear translation cache** and confirm to clear translations for all plugins, models, and languages without changing settings. Translating again may incur model charges. Press `Esc` to cancel.
 
 ### Troubleshooting
 
@@ -78,7 +77,7 @@ The footer shows the failure reason. No diagnostic log is written, and raw provi
 
 | Footer message | What to check |
 | --- | --- |
-| `Model not found` | Run `/commands setting` and select an available model. |
+| `Model not found` | Run `/commands-settings` and select an available model. |
 | `Model request failed` | Try the same model in Pi. Check credentials, endpoint, network, and quota. |
 | `Translation timed out` or `Model output truncated` | Try one plugin at a time from its detail panel. |
 | `Invalid model JSON` or `Invalid translation entries` | Retry on one plugin. If it keeps failing, select another model. |
