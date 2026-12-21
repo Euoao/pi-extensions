@@ -79,7 +79,7 @@ export class Daemon {
 		throw new Error("Tailscale daemon did not start. Check the helper binary and state directory.");
 	}
 
-	call(action: "status" | "login" | "exit" | "logout", id?: string): Promise<Status> {
+	call(action: "status" | "login" | "exit" | "exit/clear" | "logout", id?: string): Promise<Status> {
 		const path = `/${action}${id ? `?id=${encodeURIComponent(id)}` : ""}`;
 		return new Promise((resolve, reject) => {
 			const req = request({

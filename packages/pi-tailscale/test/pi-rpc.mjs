@@ -89,6 +89,12 @@ try {
 	assert.equal(await b.prompt("untouched"), "original");
 	await b.prompt("/ts on");
 	assert.equal(await b.prompt("same exit"), "tokyo");
+	await a.prompt("/ts exit", "None", false);
+	assert.equal(await b.prompt("cancel clear"), "tokyo");
+	assert.match(await a.prompt("/ts exit", "None"), /Exit: none/);
+	assert.match(await b.prompt("/ts status"), /on \(blocked\).*\nShared node: Running.*\nExit: none/);
+	assert.match(await b.prompt("no shared exit"), /error|failed/i);
+	await b.prompt("/ts exit", "tokyo");
 	await b.prompt("/ts exit", "london", false);
 	assert.equal(await a.prompt("cancel"), "tokyo");
 	await b.prompt("/ts exit", "london");

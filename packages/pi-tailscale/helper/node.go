@@ -163,7 +163,11 @@ func (n *node) selectExit(ctx context.Context, id tailcfg.StableNodeID) error {
 	if err := n.apply(ctx, id); err != nil {
 		return err
 	}
-	if err := n.server.Store.WriteState(exitKey(n.self), []byte(id)); err != nil {
+	var saved []byte // nil removes the saved exit when the user chooses None.
+	if id != "" {
+		saved = []byte(id)
+	}
+	if err := n.server.Store.WriteState(exitKey(n.self), saved); err != nil {
 		n.exit = ""
 		return err
 	}

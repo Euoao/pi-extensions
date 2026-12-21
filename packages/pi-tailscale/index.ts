@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Daemon, type Status } from "./src/daemon.ts";
+import { loginLink } from "./src/login.ts";
 import { route } from "./src/proxy.ts";
 
 const actions = ["login", "exit", "on", "off", "status", "ip", "logout"] as const;
@@ -96,20 +97,25 @@ export default function tailscale(pi: ExtensionAPI) {
 		if (s.state === "Running") return s;
 		s = await daemon.call("login");
 		if (!s.authURL) return s;
-		const url = new URL(s.authURL);
-		const allowed = ["https://login.tailscale.com", "https://controlplane.tailscale.com", "https://tailscale.com"];
-		if (!allowed.includes(url.origin) || url.username || url.password) throw new Error("Unexpected Tailscale sign-in URL");
-		await ctx.ui.confirm("Tailscale login", `Open in a browser and confirm when signed in:\n${url.href}`, { blockedKind: "auth" });
+		const link = loginLink(s.authURL, ctx.mode === "tui");
+		await ctx.ui.confirm("Tailscale login", `Confirm after signing in. If the browser didn't open, visit:\n${link}`, { blockedKind: "auth" });
 		return daemon.call("status");
 	}
 
 	async function selectExit(ctx: ExtensionCommandContext, s: Status) {
 		if (s.state !== "Running") throw new Error("Sign in with /ts login first");
 		const exits = s.exits.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
-		if (!exits.length) throw new Error("No approved exit nodes on this tailnet");
+		const none = `${s.exit ? "" : "✓ "}None · no shared exit`;
 		const choices = exits.map(e => `${e.id === s.exit ? "✓ " : ""}${displayName(e.name)} · ${displayName(e.id)}${e.online ? "" : " (offline)"}`);
-		const choice = await ctx.ui.select("Shared Tailscale exit", choices);
+		const choice = await ctx.ui.select("Shared Tailscale exit", [none, ...choices]);
 		if (!choice) return s;
+		if (choice === none) {
+			if (!s.exit) return s;
+			s = await daemon.call("status");
+			if (!await ctx.ui.confirm("Clear the shared exit?",
+				`${s.clients} Pi instance(s) connected. This closes all tunnels. Requests using the exit will be blocked until you select another exit or use /ts off.`, { blockedKind: "permission" })) return s;
+			return daemon.call("exit/clear");
+		}
 		const exit = exits[choices.indexOf(choice)];
 		if (!exit?.online) throw new Error("Exit node unavailable");
 		if (exit.id === s.exit && s.ready) return s;

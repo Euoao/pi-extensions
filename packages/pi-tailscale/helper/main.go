@@ -175,9 +175,14 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 	}
 	switch path {
 	case "/status", "/login":
-	case "/exit":
-		if s.State != "Running" || !s.available(id) {
+		s.Clients = len(d.clients)
+		return s, nil
+	case "/exit", "/exit/clear":
+		if s.State != "Running" || (path == "/exit" && !s.available(id)) {
 			return status{}, errors.New("exit node unavailable")
+		}
+		if path == "/exit/clear" {
+			id = ""
 		}
 		d.invalidate()
 		err = d.node.selectExit(ctx, id)
@@ -187,7 +192,7 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 	default:
 		return status{}, errors.New("unknown command")
 	}
-	if err == nil && (path == "/exit" || path == "/logout") {
+	if err == nil {
 		s, err = d.node.snapshot(ctx, false)
 	}
 	s.Clients = len(d.clients)
