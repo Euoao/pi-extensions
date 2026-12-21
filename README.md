@@ -6,23 +6,23 @@
 
 | Package | Entry point | What it does |
 | --- | --- | --- |
-| [pi-command-browser](./packages/pi-command-browser/README.md) | `/commands` | Browse slash commands by plugin, search their descriptions, and optionally translate them with a model you choose. |
+| [@euoao/pi-command-browser](./packages/pi-command-browser/README.md) | `/commands` | Browse slash commands by plugin, search their descriptions, and optionally translate them with a model you choose. |
 
 ## Quick start
 
-With Pi installed, install the extension from [npm](https://www.npmjs.com/package/pi-command-browser). No checkout is needed:
+Install the extension from [npm](https://www.npmjs.com/package/@euoao/pi-command-browser) without cloning the repository:
 
 ```sh
-pi install npm:pi-command-browser
+pi install npm:@euoao/pi-command-browser
 ```
 
 In an existing Pi session, run `/reload`, then `/commands`. If you just started Pi, go straight to `/commands`.
 
 | Action | Terminal command |
 | --- | --- |
-| Try once without changing Pi settings | `pi -e npm:pi-command-browser` |
-| Update | `pi update npm:pi-command-browser` |
-| Remove | `pi remove npm:pi-command-browser` |
+| Try once without changing Pi settings | `pi -e npm:@euoao/pi-command-browser` |
+| Update | `pi update npm:@euoao/pi-command-browser` |
+| Remove | `pi remove npm:@euoao/pi-command-browser` |
 
 ### Install from source for development
 
@@ -48,9 +48,9 @@ To move the checkout, remove the old package reference first, then install from 
 Tested with Node.js 24, npm 11, and Pi 1.10.0. `pi-command-browser` runs directly from TypeScript. No build step or `npm install` is required for its current tests.
 
 ```sh
-npm test                              # All workspaces with a test script
-npm test -w pi-command-browser               # One package
-npm pack -w pi-command-browser --dry-run     # Inspect the files that would ship
+npm test                                        # All workspaces with a test script
+npm test -w @euoao/pi-command-browser            # One package
+npm pack -w @euoao/pi-command-browser --dry-run  # Inspect the files that would ship
 ```
 
 To add an extension, create `packages/<name>/` with its own `package.json`, README, source, and tests. Declare the entry point in `pi.extensions`, list the files to ship in `files`, and put Pi-provided modules in `peerDependencies`. See the [pi-command-browser manifest](./packages/pi-command-browser/package.json) for a working example.

@@ -1,43 +1,37 @@
-# pi-command-browser
+# @euoao/pi-command-browser
 
 [English](./README.md) · **简体中文**
 
 想知道一条斜杠命令来自哪个插件，或者某个插件还提供了哪些命令？在 Pi 里输入 `/commands`，就能在浮窗里查看和搜索当前会话的扩展命令。关闭浮窗后回到输入框，命令列表不会留在对话里。
 
-```text
-› npm:@narumitw/pi-usage (2)
-    /fast    Toggle Codex Fast mode
-    /usage   Show usage for the current runtime account
-```
-
-上例假设已加载 `pi-usage`。实际列表来自 `pi.getCommands()`，只包含扩展注册的命令，不包括 `/model` 等 Pi 原生 TUI 命令、提示词模板和技能。浮窗操作提示为英文，可选的翻译功能只翻译命令说明。
+命令列表来自 `pi.getCommands()`，只包含扩展注册的命令，不包括 `/model` 等 Pi 原生 TUI 命令、提示词模板和技能。浮窗操作提示为英文，可选的翻译功能只翻译命令说明。
 
 ## 安装
 
 安装 Pi 后，在终端中执行：
 
 ```sh
-pi install npm:pi-command-browser
+pi install npm:@euoao/pi-command-browser
 ```
 
-如果 Pi 已经打开，先执行 `/reload`，再输入 `/commands`。如果之前从本地源码安装过，请先在插件目录执行 `pi remove "$PWD"`，避免重复加载。
+如果 Pi 已经打开，先执行 `/reload`，再输入 `/commands`。
 
 | 操作 | 终端命令 |
 | --- | --- |
-| 临时试用，不写入 Pi 配置 | `pi -e npm:pi-command-browser` |
-| 更新 | `pi update npm:pi-command-browser` |
-| 卸载 | `pi remove npm:pi-command-browser` |
+| 临时试用，不写入 Pi 配置 | `pi -e npm:@euoao/pi-command-browser` |
+| 更新 | `pi update npm:@euoao/pi-command-browser` |
+| 卸载 | `pi remove npm:@euoao/pi-command-browser` |
 
 ## 查找命令
 
 | 在 Pi 中输入 | 效果 |
 | --- | --- |
 | `/commands` | 打开总览，按插件分组显示命令。 |
-| `/commands pi-usage` | 只显示名称中包含 `pi-usage` 的插件，不区分大小写。 |
+| `/commands <关键词>` | 按插件名筛选，不区分大小写。 |
 | `/commands setting` | 选择翻译模型和目标语言，或关闭翻译。 |
 | `/commands clean` | 确认后清空所有插件、模型和语言的翻译缓存，保留设置。 |
 
-**记得命令，忘了它属于哪个插件？** 打开 `/commands`，按 `/`，输入 `fast`，按 `Enter` 保留搜索结果。选中插件后再按一次 `Enter`，即可查看这个插件的**全部命令**，包括没有命中搜索的命令。按 `q` 返回时，会恢复原来的搜索词和滚动位置。
+**记得命令，忘了它属于哪个插件？** 打开 `/commands`，按 `/`，输入命令名或说明中的关键词，按 `Enter` 保留搜索结果。选中插件后再按一次 `Enter`，即可查看这个插件的**全部命令**，包括没有命中搜索的命令。按 `q` 返回时，会恢复原来的搜索词和滚动位置。
 
 ### 快捷键
 

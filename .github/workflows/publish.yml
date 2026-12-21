@@ -1,4 +1,4 @@
-name: Publish pi-command-browser to npm
+name: Publish @euoao/pi-command-browser to npm
 
 on:
   push:
@@ -24,9 +24,10 @@ jobs:
         run: |
           node <<'NODE'
           const { name, version } = require('./packages/pi-command-browser/package.json');
-          if (name !== 'pi-command-browser' || !/^\d+\.\d+\.\d+$/.test(version) || process.env.GITHUB_REF_NAME !== `${name}@${version}`) {
-            throw new Error(`Expected a stable release tag matching ${name}@${version}`);
+          const tag = `pi-command-browser@${version}`;
+          if (name !== '@euoao/pi-command-browser' || !/^\d+\.\d+\.\d+$/.test(version) || process.env.GITHUB_REF_NAME !== tag) {
+            throw new Error(`Expected @euoao/pi-command-browser with a stable release tag ${tag}`);
           }
           NODE
-      - run: npm test -w pi-command-browser
-      - run: npm publish -w pi-command-browser --access public
+      - run: npm test -w @euoao/pi-command-browser
+      - run: npm publish -w @euoao/pi-command-browser --access public

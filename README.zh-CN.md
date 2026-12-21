@@ -6,23 +6,23 @@
 
 | 插件 | 入口 | 功能 |
 | --- | --- | --- |
-| [pi-command-browser](./packages/pi-command-browser/README.zh-CN.md) | `/commands` | 按插件浏览斜杠命令，搜索命令说明，也可以用自己选择的模型翻译说明。 |
+| [@euoao/pi-command-browser](./packages/pi-command-browser/README.zh-CN.md) | `/commands` | 按插件浏览斜杠命令，搜索命令说明，也可以用自己选择的模型翻译说明。 |
 
 ## 快速开始
 
-安装 Pi 后，直接从 [npm](https://www.npmjs.com/package/pi-command-browser) 安装插件，无需克隆仓库：
+安装 Pi 后，直接从 [npm](https://www.npmjs.com/package/@euoao/pi-command-browser) 安装插件，无需克隆仓库：
 
 ```sh
-pi install npm:pi-command-browser
+pi install npm:@euoao/pi-command-browser
 ```
 
 如果 Pi 已经打开，先执行 `/reload`，再输入 `/commands`。新启动的 Pi 可以直接使用 `/commands`。
 
 | 操作 | 终端命令 |
 | --- | --- |
-| 临时试用，不写入 Pi 配置 | `pi -e npm:pi-command-browser` |
-| 更新 | `pi update npm:pi-command-browser` |
-| 卸载 | `pi remove npm:pi-command-browser` |
+| 临时试用，不写入 Pi 配置 | `pi -e npm:@euoao/pi-command-browser` |
+| 更新 | `pi update npm:@euoao/pi-command-browser` |
+| 卸载 | `pi remove npm:@euoao/pi-command-browser` |
 
 ### 从本地源码安装（开发用）
 
@@ -48,9 +48,9 @@ Pi 直接加载插件子目录，请保留仓库。以下命令在仓库根目�
 已在 Node.js 24、npm 11 和 Pi 1.10.0 上验证。Pi 直接加载 `pi-command-browser` 的 TypeScript 源码，无需构建。当前测试也无需先执行 `npm install`。
 
 ```sh
-npm test                              # 运行所有提供测试脚本的工作区
-npm test -w pi-command-browser               # 只测试一个插件
-npm pack -w pi-command-browser --dry-run     # 预览发布包包含的文件
+npm test                                        # 运行所有提供测试脚本的工作区
+npm test -w @euoao/pi-command-browser            # 只测试一个插件
+npm pack -w @euoao/pi-command-browser --dry-run  # 预览发布包包含的文件
 ```
 
 新增插件时，在 `packages/<插件名>/` 下放置独立的 `package.json`、README、源码和测试。在 `pi.extensions` 中声明入口，用 `files` 指定发布文件，把 Pi 提供的模块放在 `peerDependencies` 中。可参考 [pi-command-browser 的包配置](./packages/pi-command-browser/package.json)。

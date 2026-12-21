@@ -1,43 +1,37 @@
-# pi-command-browser
+# @euoao/pi-command-browser
 
 **English** · [简体中文](./README.zh-CN.md)
 
 Find out which Pi extension owns a slash command, or see everything a plugin adds. `/commands` opens a searchable overlay in the current session. Close it to return to your prompt without adding the list to the conversation.
 
-```text
-› npm:@narumitw/pi-usage (2)
-    /fast    Toggle Codex Fast mode
-    /usage   Show usage for the current runtime account
-```
-
-The example assumes `pi-usage` is loaded. Your list comes from `pi.getCommands()` and includes extension commands only. Pi's own TUI commands such as `/model`, prompt templates, and skills are not listed. The overlay controls are in English; optional translation applies only to command descriptions.
+The list comes from `pi.getCommands()` and includes extension commands only. Pi's own TUI commands such as `/model`, prompt templates, and skills are not listed. The overlay controls are in English; optional translation applies only to command descriptions.
 
 ## Install
 
-From a terminal with Pi installed:
+With Pi installed, run this in your terminal:
 
 ```sh
-pi install npm:pi-command-browser
+pi install npm:@euoao/pi-command-browser
 ```
 
-In an existing Pi session, run `/reload`, then `/commands`. If you previously installed from source, run `pi remove "$PWD"` in the package directory before installing from npm to avoid loading two copies.
+In an existing Pi session, run `/reload`, then `/commands`.
 
 | Action | Terminal command |
 | --- | --- |
-| Try once without changing Pi settings | `pi -e npm:pi-command-browser` |
-| Update | `pi update npm:pi-command-browser` |
-| Remove | `pi remove npm:pi-command-browser` |
+| Try once without changing Pi settings | `pi -e npm:@euoao/pi-command-browser` |
+| Update | `pi update npm:@euoao/pi-command-browser` |
+| Remove | `pi remove npm:@euoao/pi-command-browser` |
 
 ## Find a command
 
 | In Pi | Result |
 | --- | --- |
 | `/commands` | Open the overview, grouped by plugin. |
-| `/commands pi-usage` | Limit the overview to plugins whose names contain `pi-usage`, ignoring case. |
+| `/commands <keyword>` | Filter by plugin name, ignoring case. |
 | `/commands setting` | Choose a translation model and target language, or turn translation off. |
 | `/commands clean` | Confirm to clear cached translations for all plugins, models, and languages. Settings are kept. |
 
-**Know the command but not the plugin?** Open `/commands`, press `/`, type `fast`, and press `Enter` to keep the results. Select a plugin and press `Enter` again to see **all** its commands, including those that did not match. Press `q` to return to the same search and scroll position.
+**Know the command but not the plugin?** Open `/commands`, press `/`, type part of a command name or description, and press `Enter` to keep the results. Select a plugin and press `Enter` again to see **all** its commands, including those that did not match. Press `q` to return to the same search and scroll position.
 
 ### Controls
 
