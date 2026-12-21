@@ -1,0 +1,102 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { lstat, mkdir } from "node:fs/promises";
+import { Agent, request } from "node:http";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+export type Exit = { id: string; name: string; online: boolean };
+export type Status = {
+	state: string;
+	ip: string;
+	exit: string;
+	exits: Exit[];
+	ready: boolean;
+	clients: number;
+	authURL?: string;
+};
+
+const binary = fileURLToPath(new URL("../bin/pi-tailscale", import.meta.url));
+
+function unavailable(error: unknown) {
+	const code = (error as NodeJS.ErrnoException).code;
+	return code === "ENOENT" || code === "ECONNREFUSED" || code === "ECONNRESET";
+}
+
+export class Daemon {
+	readonly socket: string;
+	private readonly dir: string;
+	private readonly agent = new Agent({ keepAlive: true, maxSockets: 1 });
+	private readonly abort = new AbortController();
+
+	constructor(agentDir: string) {
+		this.dir = join(agentDir, "pi-tailscale");
+		this.socket = join(this.dir, "daemon.sock");
+	}
+
+	close() {
+		this.abort.abort();
+		this.agent.destroy();
+	}
+
+	async attach() {
+		if (Buffer.byteLength(this.socket) > 107) throw new Error("Pi agent directory is too long for a Unix socket");
+		await mkdir(this.dir, { recursive: true, mode: 0o700 });
+		const info = await lstat(this.dir);
+		if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+			throw new Error(`Expected a private directory owned by you (0700): ${this.dir}`);
+		}
+		try {
+			return await this.call("status");
+		} catch (error) {
+			if (!unavailable(error)) throw error;
+		}
+		this.abort.signal.throwIfAborted();
+		// Don't inherit model credentials, proxy settings or an unrelated TS_AUTHKEY.
+		const child = spawn(binary, [this.dir], {
+			cwd: this.dir, detached: true, stdio: "ignore",
+			env: { HOME: process.env.HOME, PATH: process.env.PATH, TS_NO_LOGS_NO_SUPPORT: "true" },
+		});
+		try {
+			await once(child, "spawn");
+		} catch (error) {
+			throw new Error(`Cannot start ${binary}. For a source install run npm run build -w @euoao/pi-tailscale.`, { cause: error });
+		}
+		child.unref();
+		for (let attempt = 0; attempt < 50; attempt++) {
+			await delay(100, undefined, { signal: this.abort.signal });
+			try {
+				return await this.call("status");
+			} catch (error) {
+				if (!unavailable(error)) throw error;
+			}
+		}
+		throw new Error("Tailscale daemon did not start. Check the helper binary and state directory.");
+	}
+
+	call(action: "status" | "login" | "exit" | "logout", id?: string): Promise<Status> {
+		const path = `/${action}${id ? `?id=${encodeURIComponent(id)}` : ""}`;
+		return new Promise((resolve, reject) => {
+			const req = request({
+				method: "POST", path, socketPath: this.socket, agent: this.agent,
+				signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(22_000)]),
+			}, res => {
+				let body = "";
+				res.setEncoding("utf8");
+				res.on("data", chunk => { body += chunk; });
+				res.on("error", reject);
+				res.on("end", () => {
+					if (res.statusCode !== 200) return reject(new Error(body.trim() || `Daemon error ${res.statusCode}`));
+					try {
+						resolve(JSON.parse(body));
+					} catch {
+						reject(new Error("Invalid Tailscale daemon response"));
+					}
+				});
+			});
+			req.on("error", reject);
+			req.end();
+		});
+	}
+}

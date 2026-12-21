@@ -1,4 +1,5 @@
 node_modules/
+/packages/pi-tailscale/bin/
 *.tgz
 .env
 .env.local

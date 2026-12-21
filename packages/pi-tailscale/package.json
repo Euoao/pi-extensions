@@ -1,0 +1,28 @@
+{
+  "name": "@euoao/pi-tailscale",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Route Pi requests through a shared userspace Tailscale exit node.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Euoao/pi-extensions.git",
+    "directory": "packages/pi-tailscale"
+  },
+  "type": "module",
+  "os": ["linux"],
+  "cpu": ["x64"],
+  "engines": { "node": ">=22.19.0" },
+  "keywords": ["pi-package", "tailscale"],
+  "files": ["index.ts", "src", "bin/pi-tailscale", "README.zh-CN.md"],
+  "pi": { "extensions": ["./index.ts"] },
+  "scripts": {
+    "build": "cd helper && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o ../bin/pi-tailscale .",
+    "prepack": "npm run build",
+    "test": "node --test test/*.test.mjs && cd helper && go test ./..."
+  },
+  "dependencies": { "undici": "8.12.4" },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
