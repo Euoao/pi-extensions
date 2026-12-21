@@ -1,0 +1,98 @@
+# pi-command-browser
+
+**English** · [简体中文](./README.zh-CN.md)
+
+Find out which Pi extension owns a slash command, or see everything a plugin adds. `/commands` opens a searchable overlay in the current session. Close it to return to your prompt without adding the list to the conversation.
+
+```text
+› npm:@narumitw/pi-usage (2)
+    /fast    Toggle Codex Fast mode
+    /usage   Show usage for the current runtime account
+```
+
+The example assumes `pi-usage` is loaded. Your list comes from `pi.getCommands()` and includes extension commands only. Pi's own TUI commands such as `/model`, prompt templates, and skills are not listed. The overlay controls are in English; optional translation applies only to command descriptions.
+
+## Install
+
+From a terminal with Pi installed:
+
+```sh
+git clone https://github.com/Euoao/pi-extensions.git
+cd pi-extensions/packages/pi-command-browser
+pi install "$PWD"
+```
+
+Run `/reload` in an existing Pi session. Keep the checkout in place: Pi loads the package directly from it.
+
+## Find a command
+
+| In Pi | Result |
+| --- | --- |
+| `/commands` | Open the overview, grouped by plugin. |
+| `/commands pi-usage` | Limit the overview to plugins whose names contain `pi-usage`, ignoring case. |
+| `/commands setting` | Choose a translation model and target language, or turn translation off. |
+| `/commands clean` | Confirm to clear cached translations for all plugins, models, and languages. Settings are kept. |
+
+**Know the command but not the plugin?** Open `/commands`, press `/`, type `fast`, and press `Enter` to keep the results. Select a plugin and press `Enter` again to see **all** its commands, including those that did not match. Press `q` to return to the same search and scroll position.
+
+### Controls
+
+| Key | Overview | Plugin details |
+| --- | --- | --- |
+| `j` / `k` or `↓` / `↑` | Select next / previous plugin | Scroll down / up |
+| `Enter` | Open the selected plugin | — |
+| `PgUp` / `PgDn` | Page through results | Page through commands |
+| `/` | Search the listed plugins | Search this plugin |
+| `q` | Close the overlay | Return to the overview |
+| `t` | Toggle translated descriptions | Toggle for this plugin |
+| `r` | Force a fresh translation | Retranslate this plugin only |
+
+Search matches plugin names, command names, descriptions, and translations already loaded in the overlay. While typing, letter shortcuts insert text. `Enter` keeps the filter and resumes navigation. `Esc` clears the search first; with no active search it goes back or closes the overlay. In fullscreen mode, you can also click a plugin heading or scroll with the mouse wheel.
+
+## Optional translation
+
+Translation is **off by default**. Browsing and searching never require a model call.
+
+1. Run `/commands setting` and select a model already available in Pi. This does not switch your chat model.
+2. Enter a target language, for example `简体中文`, `English`, or `ja`.
+3. Open `/commands` and press `t` to view translations. Press `t` again for the originals. Use `r` or click **[r Retranslate]** to bypass the cache.
+
+**To translate just one plugin, open its details first.** Searching inside the overlay only filters what you see. In the overview, translation covers every plugin included by the initial `/commands [filter]` command.
+
+The selected model receives command descriptions, not your conversation, search terms, or plugin paths. Provider charges may apply. If a request fails, existing cached translations are preserved.
+
+| File under `~/.pi/agent/pi-command-browser/` | Contents |
+| --- | --- |
+| `settings.json` | Enabled state, provider, model, and target language |
+| `translations/` | Original descriptions and translations, grouped by plugin, provider, model, and language |
+
+If you use a custom Pi agent directory, the plugin stores its data in `<agent-dir>/pi-command-browser/`.
+
+The cache survives restarts. `t` requests only new or changed descriptions. Each cache hit refreshes the file's last-used time.
+
+Opening the `/commands` overlay checks the cache at most once every 24 hours. It removes a file only if **it has been unused for more than 30 days and its plugin is absent from the session's full list of extension commands**. Filtering by plugin name does not affect cleanup. Loaded plugins keep their translations across all models and languages.
+
+Run `/commands clean` to clear all translations now. Translating again may incur model charges.
+
+### Troubleshooting
+
+The footer shows the failure reason. No diagnostic log is written, and raw provider errors and model responses are not shown.
+
+| Footer message | What to check |
+| --- | --- |
+| `Model not found` | Run `/commands setting` and select an available model. |
+| `Model request failed` | Try the same model in Pi. Check credentials, endpoint, network, and quota. |
+| `Translation timed out` or `Model output truncated` | Try one plugin at a time from its detail panel. |
+| `Invalid model JSON` or `Invalid translation entries` | Retry on one plugin. If it keeps failing, select another model. |
+| `Cache read failed` or `Cache write failed` | Check the permissions and free space for `translations/`. If only the write failed, translations are visible but may not survive a restart. |
+
+## Remove or test
+
+From `packages/pi-command-browser/`:
+
+```sh
+pi remove "$PWD"   # Unregister the local package; keep the source
+npm test           # Run the tests with Node.js 24
+```
+
+Tests use temporary directories and a mock translation model. No API key is required.

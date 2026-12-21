@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import register, { searchCommands } from "../index.ts";
+import { cleanTranslationCache, configureTranslation, readTranslation, translate } from "../src/i18n.ts";
+
+const pkg = { origin: "package", source: "npm:@example/pi-usage" };
+const commands = [
+	{ source: "extension", name: "usage", description: "Show usage", sourceInfo: pkg },
+	{ source: "extension", name: "fast:1", sourceInfo: pkg },
+	{ source: "extension", name: "fast:2", sourceInfo: { origin: "top-level", path: "/tmp/a.ts" } },
+	{ source: "extension", name: "other", sourceInfo: { origin: "top-level", path: "/tmp/b.ts" } },
+	{ source: "skill", name: "skill:hidden", sourceInfo: pkg },
+	{ source: "prompt", name: "hidden", sourceInfo: pkg },
+];
+const groups = [[pkg.source, commands.slice(0, 2)], ["/tmp/a.ts", [commands[2]]]];
+assert.deepEqual(searchCommands(groups, "  EXAMPLE  "), [groups[0]]);
+assert.deepEqual(searchCommands(groups, "/FAST"), [[pkg.source, [commands[1]]], groups[1]]);
+assert.deepEqual(searchCommands(groups, "show"), [[pkg.source, [commands[0]]]]);
+assert.deepEqual(searchCommands(groups, "missing"), []);
+assert.deepEqual(searchCommands(groups, " "), groups);
+
+let command, text;
+register({
+	getCommands: () => commands,
+	registerCommand(name, spec) { assert.equal(name, "commands"); command = spec; },
+});
+const ctx = { mode: "rpc", ui: { notify(message) { text = message; } } };
+await command.handler("", ctx);
+assert.match(text, /\/tmp\/a.ts \(1\)\n  \/fast:2/);
+assert.match(text, /\/tmp\/b.ts \(1\)\n  \/other/);
+assert.doesNotMatch(text, /hidden/);
+await command.handler("  PI-usage  ", ctx);
+assert.equal(text, "npm:@example/pi-usage (2)\n  /fast:1\n  /usage  Show usage");
+assert.match(command.description, /^Browse extension commands/);
+assert.deepEqual(command.getArgumentCompletions("").map(c => c.value).sort(), ["/tmp/a.ts", "/tmp/b.ts", "clean", pkg.source, "setting"]);
+assert.match(command.getArgumentCompletions("").find(c => c.value === "setting").description, /translation model/);
+assert.equal(command.getArgumentCompletions("pi-usage"), null);
+commands.splice(0, 2);
+await command.handler("pi-usage", ctx);
+assert.match(text, /No matching extension commands/);
+await command.handler("setting", ctx);
+assert.match(text, /TUI/);
+await command.handler("clean", ctx);
+assert.match(text, /TUI/);
+
+const dir = mkdtempSync(join(tmpdir(), "commands-test-"));
+const path = join(dir, "pi-command-browser", "settings.json");
+const model = { provider: "test", id: "local/model" };
+const config = { provider: model.provider, model: model.id, language: "简体中文" };
+try {
+	assert.equal(readTranslation(path), undefined);
+	const setup = {
+		modelRegistry: { getAvailable: () => [model] },
+		ui: { select: async () => "test/local/model", input: async () => config.language, notify() {} },
+	};
+	await configureTranslation(setup, path);
+	assert.deepEqual(readTranslation(path), config);
+	setup.ui.input = async () => undefined;
+	await configureTranslation(setup, path, config);
+	assert.deepEqual(readTranslation(path), config);
+	setup.ui.select = async (_title, options) => {
+		assert.equal(options[0], "Turn off translation");
+		return options[0];
+	};
+	await configureTranslation(setup, path, config);
+	assert.equal(readTranslation(path), undefined);
+	writeFileSync(path, "{}");
+	assert.throws(() => readTranslation(path));
+} finally {
+	rmSync(dir, { recursive: true });
+}
+
+const signal = new AbortController().signal;
+const calls = [];
+let output;
+let stopReason = "stop";
+const registry = {
+	find: (provider, id) => provider === model.provider && id === model.id ? model : undefined,
+	async complete(selected, request, options) {
+		assert.equal(selected, model);
+		assert.equal(options.signal, signal);
+		assert.equal(request.messages.length, 1);
+		const originals = Object.values(JSON.parse(request.messages[0].content));
+		calls.push(originals);
+		const text = output ?? JSON.stringify({ ...originals.map(s => `译文 ${s}`) });
+		return { stopReason, content: [{ type: "text", text }], errorMessage: "private provider detail" };
+	},
+};
+const cacheDir = mkdtempSync(join(tmpdir(), "commands-cache-"));
+const settings = { ...config, cacheDir };
+try {
+	const usage = groups[0][1][0];
+	const other = { name: "test", description: "Show usage" };
+	const both = [groups[0], ["../other", [other]]];
+	output = '```json\n{"0":"查看用量"}\n```';
+	const { translations } = await translate(registry, settings, both, signal);
+	assert.equal(translations.get(usage), "查看用量");
+	assert.deepEqual(searchCommands(groups, "用量", translations), [[pkg.source, [usage]]]);
+	assert.deepEqual(calls, [["Show usage"]]);
+	const files = readdirSync(cacheDir).map(file => JSON.parse(readFileSync(join(cacheDir, file), "utf8")));
+	assert.equal(files.length, 2);
+	assert.deepEqual(files.find(f => f.plugin === pkg.source).commands.usage, { original: "Show usage", translation: "查看用量" });
+	const offline = await translate({}, settings, structuredClone(both), signal);
+	assert.deepEqual([...offline.translations.values()], ["查看用量", "查看用量"]);
+	output = undefined;
+	other.description = "Changed";
+	await translate(registry, settings, both, signal);
+	assert.deepEqual(calls[1], ["Changed"]);
+	both[1][1].push({ name: "new", description: "New" });
+	await translate(registry, settings, both, signal);
+	assert.deepEqual(calls[2], ["New"]);
+	await translate(registry, settings, [both[1]], signal, true);
+	assert.deepEqual(calls[3], ["Changed", "New"]);
+	await translate(registry, { ...settings, language: "fr" }, both, signal);
+	assert.deepEqual(calls[4], ["Show usage", "Changed", "New"]);
+	await assert.rejects(translate(registry, { ...settings, model: "missing" }, both, signal), { message: "Model not found" });
+	for ([stopReason, output] of [["error", ""], ["length", ""], ["stop", "private response"]]) {
+		const message = { error: "Model request failed", length: "Model output truncated", stop: "Invalid model JSON" }[stopReason];
+		await assert.rejects(translate(registry, settings, [groups[0]], signal, true), { message });
+	}
+	for (output of ['"invalid"', '{}', '["not an object"]', '{"0":"\\u001b[31m"}']) {
+		await assert.rejects(translate(registry, settings, [groups[0]], signal, true), { message: "Invalid translation entries" });
+	}
+	assert.equal((await translate({}, settings, both, signal)).translations.get(usage), "查看用量");
+	output = '{"0":"新版译文"}';
+	const blocked = { ...settings, cacheDir: join(cacheDir, readdirSync(cacheDir)[0]) };
+	await assert.rejects(translate(registry, blocked, [groups[0]], signal), { message: "Cache read failed" });
+	const unsaved = await translate(registry, blocked, [groups[0]], signal, true);
+	assert.equal(unsaved.saveFailed, true);
+	assert.equal(unsaved.translations.get(usage), "新版译文");
+	await translate(registry, settings, [groups[0]], signal, true);
+	assert.equal((await translate({}, settings, both, signal)).translations.get(usage), "新版译文");
+
+	const day = 86_400_000;
+	const old = new Date(Date.now() - 31 * day);
+	const cached = readdirSync(cacheDir).map(name => join(cacheDir, name));
+	for (const file of cached) utimesSync(file, old, old);
+	const unrelated = join(cacheDir, "other.json");
+	writeFileSync(unrelated, "keep");
+	utimesSync(unrelated, old, old);
+	const link = join(cacheDir, "a".repeat(64) + ".json");
+	symlinkSync(unrelated, link);
+	const broken = join(cacheDir, "b".repeat(64) + ".json");
+	writeFileSync(broken, "{");
+	utimesSync(broken, old, old);
+	await translate({}, settings, [groups[0]], signal);
+	const loaded = new Set([both[1][0]]);
+	assert.equal(cleanTranslationCache(cacheDir, loaded), 1);
+	const kept = cached.filter(file => existsSync(file)).map(file => JSON.parse(readFileSync(file, "utf8")));
+	assert.equal(kept.find(f => f.plugin === pkg.source).commands.usage.translation, "新版译文");
+	assert.deepEqual(kept.filter(f => loaded.has(f.plugin)).map(f => f.language).sort(), ["fr", config.language]);
+	assert.equal(cleanTranslationCache(cacheDir, new Set()), 0);
+	const yesterday = new Date(Date.now() - day - 1000);
+	utimesSync(join(cacheDir, ".last-clean"), yesterday, yesterday);
+	assert.equal(cleanTranslationCache(cacheDir, new Set()), 2);
+	assert.ok(existsSync(broken));
+	assert.equal(cleanTranslationCache(cacheDir, "all"), 2);
+	assert.equal(cleanTranslationCache(cacheDir, "all"), 0);
+	assert.equal(readFileSync(link, "utf8"), "keep");
+} finally {
+	rmSync(cacheDir, { recursive: true });
+}
