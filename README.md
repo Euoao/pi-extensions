@@ -7,10 +7,13 @@
 | Package | Entry point | What it does |
 | --- | --- | --- |
 | [@euoao/pi-command-browser](./packages/pi-command-browser/README.md) | `/commands`, `/commands-settings` | Browse slash commands by plugin, expand subcommands and argument suggestions, and search or translate descriptions. |
+| [@euoao/pi-tailscale](./packages/pi-tailscale/README.md) | `/ts` | Share one Tailscale exit across Pi processes and enable routing per process (Linux x64). |
 
 ## Quick start
 
-Install the extension from [npm](https://www.npmjs.com/package/@euoao/pi-command-browser) without cloning the repository:
+For **pi-tailscale**, follow the [local build and setup instructions](./packages/pi-tailscale/README.md#try-it-locally).
+
+For **pi-command-browser**, install from [npm](https://www.npmjs.com/package/@euoao/pi-command-browser) without cloning the repository:
 
 ```sh
 pi install npm:@euoao/pi-command-browser
@@ -48,7 +51,8 @@ To move the checkout, remove the old package reference first, then install from 
 Tested with Node.js 24, npm 11, and Pi 1.10.0. `pi-command-browser` runs directly from TypeScript. No build step or `npm install` is required for its current tests.
 
 ```sh
-npm test                                        # All workspaces with a test script
+npm install -w @euoao/pi-tailscale --legacy-peer-deps --no-package-lock  # Once, before testing all workspaces
+npm test                                        # All workspaces; pi-tailscale also requires Go
 npm test -w @euoao/pi-command-browser            # One package
 npm pack -w @euoao/pi-command-browser --dry-run  # Inspect the files that would ship
 ```
