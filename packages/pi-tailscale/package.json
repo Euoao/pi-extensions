@@ -13,7 +13,7 @@
   "cpu": ["x64"],
   "engines": { "node": ">=22.19.0" },
   "keywords": ["pi-package", "tailscale"],
-  "files": ["index.ts", "src", "README.zh-CN.md"],
+  "files": ["index.ts", "src", "README.zh-CN.md", "CHANGELOG.md"],
   "pi": { "extensions": ["./index.ts"] },
   "scripts": {
     "build": "node scripts/build-runtime.mjs",

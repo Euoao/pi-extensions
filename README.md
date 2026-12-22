@@ -1,60 +1,40 @@
-# pi-extensions
+# Pi Extensions
 
 **English** · [简体中文](./README.zh-CN.md)
 
-## [Pi](https://pi.dev/) extensions
+Two independent extensions for [Pi](https://pi.dev/). Install only the one you need. Run `pi install` in your terminal, then start Pi or run `/reload` in an open session.
 
-| Package | Entry point | What it does |
-| --- | --- | --- |
-| [@euoao/pi-command-browser](./packages/pi-command-browser/README.md) | `/commands`, `/commands-settings` | Browse slash commands by plugin, expand subcommands and argument suggestions, and search or translate descriptions. |
-| [@euoao/pi-tailscale](./packages/pi-tailscale/README.md) | `/ts` | Share one Tailscale exit across Pi processes and enable routing per process (Linux x64). |
+## Command Browser
 
-## Quick start
-
-For **pi-tailscale**, follow the [local build and setup instructions](./packages/pi-tailscale/README.md#try-it-locally).
-
-For **pi-command-browser**, install from [npm](https://www.npmjs.com/package/@euoao/pi-command-browser) without cloning the repository:
+**Find a command without remembering which plugin added it.** Search names and descriptions, expand subcommands, and put a selection in the editor without running it. Translation is optional and uses a model you choose.
 
 ```sh
 pi install npm:@euoao/pi-command-browser
 ```
 
-In an existing Pi session, run `/reload`, then `/commands`. If you just started Pi, go straight to `/commands`.
+Open `/commands`, press `/` to search, then press `Enter` to keep the filter. Select a command and press `Space` to see its suggestions. Use `/commands-settings` to configure translation.
 
-| Action | Terminal command |
-| --- | --- |
-| Try once without changing Pi settings | `pi -e npm:@euoao/pi-command-browser` |
-| Update | `pi update npm:@euoao/pi-command-browser` |
-| Remove | `pi remove npm:@euoao/pi-command-browser` |
+[Command Browser guide](./packages/pi-command-browser/README.md) · [npm](https://www.npmjs.com/package/@euoao/pi-command-browser)
 
-### Install from source for development
+## Tailscale
 
-To edit the source, install the local package instead. Do not install both the npm and local versions.
+**Use a Tailscale exit node for Pi without changing system routes.** Share a login and exit across Pi processes, but choose which processes use them. Requires Linux x86-64 and an approved exit node.
 
 ```sh
-git clone https://github.com/Euoao/pi-extensions.git
-cd pi-extensions
-pi install "$PWD/packages/pi-command-browser"
+pi install npm:@euoao/pi-tailscale
 ```
 
-Pi loads the package subdirectory directly, so keep the checkout in place. Run these commands from the repository root, then use `/reload` in any open Pi session.
+Open `/ts` in Pi. Install the separate network core, sign in, choose an exit node, then enable **Route this Pi**. Routing starts off in every new process.
 
-| Action | Terminal command |
-| --- | --- |
-| Update the checkout | `git pull --ff-only` |
-| Remove the local package from Pi | `pi remove "$PWD/packages/pi-command-browser"` |
+[Tailscale setup and troubleshooting](./packages/pi-tailscale/README.md) · [npm](https://www.npmjs.com/package/@euoao/pi-tailscale)
 
-To move the checkout, remove the old package reference first, then install from the new path. Removing a local package does not delete its source files.
+## Update or remove
 
-## Development
+| Extension | Update | Remove |
+| --- | --- | --- |
+| Command Browser | `pi update npm:@euoao/pi-command-browser` | `pi remove npm:@euoao/pi-command-browser` |
+| Tailscale | `pi update npm:@euoao/pi-tailscale` | `pi remove npm:@euoao/pi-tailscale` |
 
-Tested with Node.js 24, npm 11, and Pi 1.10.0. `pi-command-browser` runs directly from TypeScript. No build step or `npm install` is required for its current tests.
+The Tailscale core updates separately via `/ts core`. To revoke the shared login, run `/ts logout` **before** removing the extension.
 
-```sh
-npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock  # Once, for runtime builds and tests
-npm test                                        # Builds the standalone runtime and tests both workspaces
-npm test -w @euoao/pi-command-browser            # One package
-npm pack -w @euoao/pi-command-browser --dry-run  # Inspect the files that would ship
-```
-
-To add an extension, create `packages/<name>/` with its own `package.json`, README, source, and tests. Declare the entry point in `pi.extensions`, list the files to ship in `files`, and put Pi-provided modules in `peerDependencies`. See the [pi-command-browser manifest](./packages/pi-command-browser/package.json) for a working example.
+[Report an issue](https://github.com/Euoao/pi-extensions/issues) · [Development and releases](./CONTRIBUTING.md) · [MIT license](./LICENSE)

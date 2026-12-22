@@ -1,110 +1,110 @@
-# @euoao/pi-tailscale
+# Tailscale for Pi
 
 **English** · [简体中文](./README.zh-CN.md)
 
-Route Pi's supported HTTP requests through a Tailscale exit node without changing system routes. Pi processes using the same agent directory share one device, one login and one exit. The device registers as `pi-<hostname>` using the Pi host's short name (e.g. `pi-laptop`), falling back to `pi-agent` if unavailable. Tailscale may append a number to resolve name conflicts. **Routing starts off in each new Pi process.**
+Route supported Pi requests through a Tailscale exit node without changing the network settings of your computer. You can use the exit in one terminal and keep another Pi process on its original connection.
 
-## Install the core
+**Requirements:** Linux x86-64, [Pi](https://pi.dev/), Node.js 22.19 or later, and an [approved Tailscale exit node](https://tailscale.com/docs/features/exit-nodes) your account can use. No root access, TUN device, system Tailscale client or Go installation is required.
 
-Installing this Pi package does **not** install or start its network core. Open `/ts` and select **Install core**, or run `/ts core install`. The panel can also check, update, reinstall and remove the core. Runtime updates are explicit—never performed at Pi startup.
+## Get connected
 
-**Verify without publishing.** Push plugin or runtime CI changes to `feat/pi-tailscale` or `main`. In [Actions](https://github.com/Euoao/pi-extensions/actions), open **Tailscale runtime** for that commit. Expect `verify` to pass and `release` to be skipped. Once the workflow is on the default branch, **Run workflow** also runs verification only. Neither path publishes to GitHub Releases or npm.
-
-Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it, then pass the archive path to Pi:
-
-```text
-/ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
-```
-
-Relative paths are resolved from Pi's working directory. Confirm the prompt, then run `/ts core status`. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
-
-Alternatively, build from the repository root:
+**1. Install the extension** in your terminal:
 
 ```sh
-npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
-npm run build -w @euoao/pi-tailscale
-archive="$PWD/packages/pi-tailscale/dist/pi-tailscale-runtime-linux-amd64.tar.gz"
-printf '/ts core install %s\n' "$archive"
+pi install npm:@euoao/pi-tailscale
 ```
 
-Local archive installation prompts before running its executable; proceed only if you trust its source. Published archives are pinned to the GitHub Release asset's SHA-256 digest. `/ts core update` refuses a downgrade. Updating or removing a running core requires routing off, no other connected Pi clients and no active tunnels; the core is health-checked before switching. If it fails to start, the old core is restored.
+Start Pi, or run `/reload` in an open session. Installing the extension does **not** download or start the network core.
 
-## Try it locally
+**2. Open `/ts` in Pi.** Use the arrow keys to move, `Enter` to select and `Esc` to go back. Follow these steps in order, or run the commands individually:
 
-Linux x86-64 only. Tested with Pi 1.10.0 and Node.js 24. Building from source requires Go with automatic toolchain selection or Go 1.27.4. You don't need root, a TUN device or a system Tailscale client. Your tailnet must have an [approved exit node](https://tailscale.com/docs/features/exit-nodes) that your account can use.
+| Step | In the dashboard | Command |
+| --- | --- | --- |
+| Install the network core | **Install core** → confirm the GitHub download | `/ts core install` |
+| Authorize this device | **Sign in** → complete login in your browser, then confirm in Pi | `/ts login` |
+| Choose an online exit | **Exit node** → select a device and confirm | `/ts exit` |
+| Enable routing here | **Route this Pi** → On | `/ts on` |
 
-From the repository root:
+**3. Verify the connection.** Wait for `TS: <exit name>` in the footer, then run `/ts status`. For an optional public IP check, `/ts ip` contacts `https://api.ipify.org` through the exit. The footer shows routing readiness, not internet connectivity.
 
-```sh
-pi -e "$PWD/packages/pi-tailscale"
-```
+To return to your original connection, run **`/ts off`**. This works even if the core is unavailable.
 
-For a persistent local install use `pi install "$PWD/packages/pi-tailscale"` instead of `pi -e ...`. Keep the checkout in place. Use `/reload` in an existing session. Install the core as described above before signing in.
+## What changes for other Pi sessions?
 
-1. `/ts login` — open the displayed link in a browser. Complete sign-in, then confirm in Pi. If you see `NeedsMachineAuth`, ask your admin to approve the corresponding `pi-<hostname>` device.
-2. `/ts exit` — choose an online exit and confirm the shared change.
-3. `/ts on` — enable routing in this process. Wait for `TS: <name>` before sending a prompt.
-4. `/ts ip` — optionally check the public IP through the selected exit. Only this command contacts `https://api.ipify.org` for an IP check.
+| Scope | Behavior |
+| --- | --- |
+| This process | Routing starts **off**. `/reload` and `/new` preserve your choice; quitting Pi resets it. |
+| Same Pi agent directory | Processes share one device, login, exit and network preferences. In a second terminal, run `/ts on` to reuse the exit. |
+| Other applications | The extension does not change system routes or your system Tailscale settings. |
 
-Open another Pi process with the same extension and run `/ts on` to use the same exit. No second login is needed while the device authorization remains valid.
+Changing the shared exit or network settings interrupts active tunnels. Clearing the exit or signing out leaves opted-in processes **blocked** until the exit is ready again or you run `/ts off` in each process.
 
 ## Commands
 
-| Command | Scope | Effect |
+Type `/ts ` with a trailing space to see suggestions. Commands work in interactive Pi and RPC clients that support extension dialogs.
+
+| Command | Use it to… |
+| --- | --- |
+| `/ts status` | Check routing, device state, Tailscale IP, exit, approved subnet count, core version and connected Pi clients, including those with routing off. |
+| `/ts devices` | Find online, unexpired peers by name or IP. `✓` marks the selected exit. |
+| `/ts exit` | Switch exits or choose **None** to clear the shared exit. |
+| `/ts settings` | Review or change the shared network preferences below. |
+| `/ts logs` | Inspect the last 10 tunnel attempts, including host, exit ID, UTC time, result and duration. |
+| `/ts core` | Check, install, update, repair or remove the network core. |
+| `/ts logout` | Sign out the shared device and clear the saved exit. |
+
+## What gets routed?
+
+The extension routes new connections made through Pi's global `fetch` and `WebSocket`, including those made by other extensions using these APIs. While enabled, this replaces `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` for those requests. `/ts off` restores the previous behavior. TLS stays end to end.
+
+If the exit becomes unavailable or DNS or tunnel setup fails, affected requests fail rather than silently switching to a direct connection. Loopback is rejected. Tailnet access still depends on routes and access policy. Use only trusted exits and extensions.
+
+**This is not a system VPN or a sandbox.** It does not cover shell commands, external MCP processes, SDKs with their own network stacks, previously captured APIs, requests started before activation or the core's control traffic.
+
+### Shared network preferences
+
+Use `/ts settings` or a command such as `/ts settings shields-up on`. Preferences survive restarts and reset on logout.
+
+| Option | Default | Behavior |
 | --- | --- | --- |
-| `/ts` | Dashboard | View the device, tailnet, IP, routing, exit and shared settings. Use arrows to move, Enter to select, Esc to go back. Type `/ts ` with a trailing space for command hints. |
-| `/ts devices` | Shared | Browse other online, unexpired peers. Type a name or IP to filter; `✓` marks the current exit. |
-| `/ts settings` | Shared | View and toggle network preferences, or use `/ts settings <key> on\|off`. |
-| `/ts status` | Both | Show this process's routing, node state, Tailscale IP, exit and connected Pi count (including instances with routing off). |
-| `/ts core` | Shared | Inspect, install, update, reinstall or remove the separate Linux x64 core. Core updates are manual. |
-| `/ts logs` | Shared | Last 10 tunnel attempts (UTC, exit ID, host, outcome and duration). In memory only, cleared on logout or daemon exit. No request paths, headers, bodies or login links. |
-| `/ts login` | Shared | Sign in the embedded Tailscale device. Never paste the login URL into the conversation. |
-| `/ts exit` | Shared | Confirm to switch or clear the exit. Clearing the exit also closes active tunnels and blocks new tunneled requests until an exit is selected again or this Pi instance uses `/ts off`. |
-| `/ts on` | This process | Route new requests. If not ready, block them instead of using the previous route. |
-| `/ts off` | This process | Restore Pi's original network behavior, including any prior proxy. Works without the daemon. |
-| `/ts ip` | This process | Check public IP while routing is on. |
-| `/ts logout` | Shared | Confirm to sign out and forget the exit. Instances with routing on stay blocked until setup is complete or they use `/ts off`. |
+| `accept-dns` | On | Use tailnet DNS policy. When off, use only the exit's DNS proxy. If unavailable, hostname lookups fail instead of using host DNS. |
+| `shields-up` | On | Block incoming connections to the extension's device. Turning it off does not start services or bypass tailnet policy. |
+| `exit-node-allow-lan-access` | Off | With a ready exit, allow direct connections to private IP literals on the local LAN. Excludes hostnames, loopback, this host and approved subnets on the exit. Logs show `LAN direct`. |
 
-Use the commands in interactive Pi or an RPC client that supports extension dialogs. Routing survives `/reload` and `/new` in the same process, not quitting Pi. The footer refreshes every five seconds. `TS: blocked` means check `/ts status`, login and the selected exit. `/ts status` also retries starting a missing daemon. Exit status is not an Internet connectivity probe.
+## Troubleshooting
 
-## Shared network settings
+| Symptom | What to do |
+| --- | --- |
+| `NeedsMachineAuth` | Ask your admin to approve `pi-<hostname>` in Tailscale. The name uses the short hostname, falls back to `pi-agent` and may have a numeric suffix. |
+| `TS: blocked` | Run `/ts status` to retry starting the core. Check login and select an online exit. Use `/ts off` if you want the original route. |
+| A private model endpoint is unreachable | The selected exit must also advertise an approved, active subnet covering the destination. Another peer's subnet or the default exit route alone is not enough. Check access to the model port and keep the hostname in the URL for TLS. |
+| A request fails despite a ready exit | Check `/ts logs`: `DNS:` means name resolution failed, `route:` means no usable route, `TCP:` means connection failed. `TCP connected` does not verify TLS or the API. |
+| Core busy or version mismatch | Finish pending requests, run `/ts off`, close other Pi clients and retry. If a different core is still running, close all clients for 60 seconds. |
 
-`Route this Pi` affects only the current process. The following switches affect the embedded node, not system Tailscale. Confirmation interrupts shared tunnels. Settings survive restarts and reset on logout. If the controls are missing with an older runtime, install the updated runtime using `/ts core`.
+### Offline core installation
 
-| Key | Default | Effect |
-| --- | --- | --- |
-| `accept-dns` | On | Accept tailnet DNS policy. Off queries only the selected exit's DNS proxy. Without that proxy, hostname requests fail rather than use host DNS. |
-| `shields-up` | On | Block incoming connections to the embedded device. Off still enforces tailnet policy and does not start any services. |
-| `exit-node-allow-lan-access` | Off | With a ready exit, allow direct connections to private IP literals on this computer's LAN. Excludes hostnames, loopback, the computer's own IPs and approved subnets on the selected exit. Logged as `LAN direct`. |
-
-## When only exit B can reach the model
-
-Run Pi on A and select B as the exit. B must also advertise an approved subnet covering the model IP. For example, `10.242.0.0/16` already covers `10.242.0.9`; no extra `/32` is needed. Check that your tailnet permits the Pi device on A to use the model port. Keep the hostname in the URL for TLS verification.
-
-On A, check the core and selected exit's subnet count with `/ts status`. After `pi update`, a missing core can be reinstalled from `/ts core` without changing device state. Send a model request, then check `/ts logs`: `DNS:` means resolution failed, `route:` means the route was unavailable, `TCP:` means the connection failed. `TCP connected` does not imply TLS or API success. Redact internal hostnames and IPs before sharing logs.
-
-## What gets routed
-
-- The extension temporarily wraps the Pi CLI's global `fetch` and `WebSocket`. It tunnels new connections over a user-private Unix socket using HTTP CONNECT. TLS stays end to end. Except for the explicit LAN exception above, the helper dials pinned IPs only through the Tailscale userspace network stack. Private IPs require an approved, active non-default subnet route on the selected exit. Another peer's route does not count. An unavailable exit, DNS error or failed tunnel never falls through to a direct connection.
-- This includes other extensions using those globals, not just chat. While enabled, new requests use the tunnel even if `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` is configured. The embedded node accepts tailnet subnets while an exit is selected. More specific routes take precedence over the default exit. Loopback is always rejected inside the tunnel. A tailnet peer is reachable only when Tailscale has a route for it and the tailnet ACL permits the connection.
-- This is **not a system VPN or a sandbox**. It does not force shell commands, external MCP processes, custom network stacks, previously captured APIs, requests made before activation or the helper's control traffic through the tunnel. Don't rely on it to cover arbitrary code. Use only trusted exits and extensions.
-
-## State and removal
-
-The optional core and its pinned `undici` runtime live under the plugin's `.runtime/` directory; Tailscale device keys remain in `<agent-dir>/pi-tailscale/`. Removing the core keeps device keys. Removing a managed npm/Git Pi package also deletes its `.runtime/`; update the core again from `/ts core` afterward. Pi does not delete local source checkouts on `pi remove <path>`, so that source's `.runtime/` remains until manually removed. Use `/ts logout` first only if you want to revoke the shared device. A core change is refused while another Pi client or tunnel is active. When migrating from a pre-runtime helper, close every Pi client for 60 seconds before the first managed install; the old helper has no safe stop command.
-
-`<agent-dir>/pi-tailscale/` (default `~/.pi/agent/pi-tailscale/`) must be owned by you with mode `0700`. It contains `daemon.sock` and sensitive Tailscale state including device keys. Other processes running as you can access them. Do not share or commit this directory. For Unix socket paths over 107 bytes, use a shorter agent directory.
-
-To remove a local install, first use `/ts logout` if you want to revoke the shared login, close all Pi instances, then run `pi remove "$PWD/packages/pi-tailscale"` from the repository root. Removing the package does not delete device state. After rebuilding the helper, let the old daemon exit before testing the new binary.
-
-## Development
+Download `pi-tailscale-runtime-linux-amd64.tar.gz` and its `.sha256` file from a stable **`pi-tailscale-runtime-v…`** [GitHub release](https://github.com/Euoao/pi-extensions/releases). In the download directory, verify the archive:
 
 ```sh
-npm test -w @euoao/pi-tailscale
-(cd packages/pi-tailscale/helper && go test -race -count=1 ./...)
-npm pack -w @euoao/pi-tailscale --dry-run
+sha256sum -c pi-tailscale-runtime-linux-amd64.tar.gz.sha256
 ```
 
-Tests build a standalone runtime and cover installation, upgrades, busy-client refusal, rollback and removal through real Pi RPC processes. `TestPiExit` uses local control, DERP/STUN and mock HTTPS models. CLI-dependent tests skip locally without Pi but are required in CI.
+Leave the archive compressed. In Pi, specify its path and confirm only if you trust its source. Relative paths resolve from Pi's working directory.
 
-Only pushing a `pi-tailscale-runtime-v<version>` tag matching `runtime-version` publishes the verified core. Even without GitHub's Latest badge, a stable release is eligible for online updates. `pi-tailscale@<version>` triggers npm publishing. Do not push either tag for verification.
+```text
+/ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core status
+```
+
+## Updates and removal
+
+- **Extension:** run `pi update npm:@euoao/pi-tailscale` in your terminal, then `/reload` in Pi. If the core is missing after an update, run `/ts core install` again. Your device state is separate.
+- **Core:** use `/ts core check` and `/ts core update`. Updates are manual. Online installs verify the GitHub asset's SHA-256 digest. Updates refuse downgrades and restore the previous core if the new one fails its startup check. Turn routing off and close other clients and active tunnels before changing the core.
+- **Remove the core only:** `/ts core remove` keeps the device keys and exit selection.
+- **Uninstall:** run `/ts logout` first if you want to revoke the shared login. Close Pi instances, then run `pi remove npm:@euoao/pi-tailscale` in your terminal. Removing the managed package removes its `.runtime/` directory, not the device state.
+
+### Privacy and local state
+
+Keep login links private. Logs are held in memory until logout or core exit. They omit request paths, headers, bodies and login links, but may include internal hostnames and IPs. Redact these before sharing.
+
+`<agent-dir>/pi-tailscale/` (default `~/.pi/agent/pi-tailscale/`) contains device keys and `daemon.sock`. It must be owned by you with permissions `0700`. Other processes running as your user can access it. Do not share or commit it. If the socket path exceeds 107 bytes, use a shorter agent directory.

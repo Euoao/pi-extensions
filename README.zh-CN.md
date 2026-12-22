@@ -1,60 +1,40 @@
-# pi-extensions
+# Pi Extensions
 
 [English](./README.md) · **简体中文**
 
-## [Pi](https://pi.dev/) 插件列表
+两个独立的 [Pi](https://pi.dev/) 插件，按需安装即可。在终端执行对应的 `pi install` 命令，然后启动 Pi。若 Pi 已经打开，运行 `/reload`。
 
-| 插件 | 入口 | 功能 |
-| --- | --- | --- |
-| [@euoao/pi-command-browser](./packages/pi-command-browser/README.zh-CN.md) | `/commands`、`/commands-settings` | 按插件浏览斜杠命令，展开子命令和参数补全，搜索或翻译说明。 |
-| [@euoao/pi-tailscale](./packages/pi-tailscale/README.zh-CN.md) | `/ts` | 多个 Pi 进程共享 Tailscale 出口，按进程开关代理（Linux x64）。 |
+## Command Browser · 命令浏览器
 
-## 快速开始
-
-**pi-tailscale** 请按照[本地构建与配置说明](./packages/pi-tailscale/README.zh-CN.md#本地试用)操作。
-
-**pi-command-browser** 可以直接从 [npm](https://www.npmjs.com/package/@euoao/pi-command-browser) 安装插件，无需克隆仓库：
+**记得命令的用途，却忘了名字？** 按插件浏览命令，搜索说明，展开子命令，把选中的命令填入输入框，不会直接执行。也可以用自己选择的模型翻译说明。
 
 ```sh
 pi install npm:@euoao/pi-command-browser
 ```
 
-如果 Pi 已经打开，先执行 `/reload`，再输入 `/commands`。新启动的 Pi 可以直接使用 `/commands`。
+在 Pi 中输入 `/commands`，按 `/` 搜索，按 `Enter` 保留筛选。选中命令后按 `Space` 查看补全。需要翻译时，用 `/commands-settings` 配置。
 
-| 操作 | 终端命令 |
-| --- | --- |
-| 临时试用，不写入 Pi 配置 | `pi -e npm:@euoao/pi-command-browser` |
-| 更新 | `pi update npm:@euoao/pi-command-browser` |
-| 卸载 | `pi remove npm:@euoao/pi-command-browser` |
+[使用指南](./packages/pi-command-browser/README.zh-CN.md) · [npm](https://www.npmjs.com/package/@euoao/pi-command-browser)
 
-### 从本地源码安装（开发用）
+## Tailscale · 网络出口
 
-如果需要修改源码，可改用本地安装。请勿同时安装 npm 版和本地版。
+**让 Pi 使用 Tailscale 出口节点，不改系统路由。** 多个 Pi 进程可以共用登录和出口，分别决定是否开启代理。需要 Linux x86-64 和一个已获批准的出口节点。
 
 ```sh
-git clone https://github.com/Euoao/pi-extensions.git
-cd pi-extensions
-pi install "$PWD/packages/pi-command-browser"
+pi install npm:@euoao/pi-tailscale
 ```
 
-Pi 直接加载插件子目录，请保留仓库。以下命令在仓库根目录执行，操作后在已打开的 Pi 会话中执行 `/reload`。
+在 Pi 中输入 `/ts`，依次安装独立的网络内核、登录、选择出口节点，再开启 **Route this Pi**。每个新进程默认关闭代理。
 
-| 操作 | 终端命令 |
-| --- | --- |
-| 更新本地仓库 | `git pull --ff-only` |
-| 从 Pi 卸载本地插件 | `pi remove "$PWD/packages/pi-command-browser"` |
+[安装与排障指南](./packages/pi-tailscale/README.zh-CN.md) · [npm](https://www.npmjs.com/package/@euoao/pi-tailscale)
 
-如果要移动仓库，请先卸载旧路径下的插件，移动后再从新路径安装。卸载本地插件不会删除源码。
+## 更新与卸载
 
-## 开发
+| 插件 | 更新 | 卸载 |
+| --- | --- | --- |
+| Command Browser | `pi update npm:@euoao/pi-command-browser` | `pi remove npm:@euoao/pi-command-browser` |
+| Tailscale | `pi update npm:@euoao/pi-tailscale` | `pi remove npm:@euoao/pi-tailscale` |
 
-已在 Node.js 24、npm 11 和 Pi 1.10.0 上验证。Pi 直接加载 `pi-command-browser` 的 TypeScript 源码，单独测试该插件无需构建或安装依赖。
+Tailscale 网络内核通过 `/ts core` 单独更新。如需撤销共享登录，请在卸载插件**之前**运行 `/ts logout`。
 
-```sh
-npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock  # 构建内核和运行测试时首次执行
-npm test                                        # 构建独立内核并测试所有工作区
-npm test -w @euoao/pi-command-browser            # 只测试一个插件
-npm pack -w @euoao/pi-command-browser --dry-run  # 预览发布包包含的文件
-```
-
-新增插件时，在 `packages/<插件名>/` 下放置独立的 `package.json`、README、源码和测试。在 `pi.extensions` 中声明入口，用 `files` 指定发布文件，把 Pi 提供的模块放在 `peerDependencies` 中。可参考 [pi-command-browser 的包配置](./packages/pi-command-browser/package.json)。
+[反馈问题](https://github.com/Euoao/pi-extensions/issues) · [开发与发布](./CONTRIBUTING.md) · [MIT 许可证](./LICENSE)
