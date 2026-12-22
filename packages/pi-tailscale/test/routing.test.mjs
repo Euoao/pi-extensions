@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { install } from "undici";
 import { Daemon } from "../src/daemon.ts";
-import { route } from "../src/proxy.ts";
+import { intercept, route } from "../src/proxy.ts";
 
 // Match the global fetch and WebSocket installed by the Pi CLI.
 install();
@@ -61,6 +61,19 @@ test("per-process routing tunnels fetch and WebSocket, never changes proxy env a
 	assert.deepEqual(targets, ["model.invalid:80", "ws.invalid:80"]);
 	assert.equal(process.env.HTTPS_PROXY, before.env);
 	await restore();
+	assert.equal(fetch, before.fetch);
+	assert.equal(WebSocket, before.WebSocket);
+});
+
+test("a broken runtime after reload blocks both transports until /ts off", async () => {
+	const before = { fetch, WebSocket };
+	const restore = intercept();
+	try {
+		await assert.rejects(fetch("https://model.invalid"), /runtime unavailable/);
+		assert.throws(() => new WebSocket("wss://model.invalid"), /runtime unavailable/);
+	} finally {
+		await restore();
+	}
 	assert.equal(fetch, before.fetch);
 	assert.equal(WebSocket, before.WebSocket);
 });

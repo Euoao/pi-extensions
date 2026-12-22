@@ -4,7 +4,7 @@ import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Daemon, type Status } from "./src/daemon.ts";
 import { loginLink } from "./src/login.ts";
-import { route } from "./src/proxy.ts";
+import { intercept, route } from "./src/proxy.ts";
 
 const actions = ["login", "exit", "on", "off", "status", "logs", "ip", "logout"] as const;
 // Only the opt-in survives a session replacement, not credentials or a disk preference.
@@ -51,7 +51,16 @@ export default function tailscale(pi: ExtensionAPI) {
 			if (closed) return;
 			restore = route(daemon.socket, pi.getSettings().httpIdleTimeoutMs);
 			instance[enabledKey] = true;
+			let polling = false;
+			poll = setInterval(async () => {
+				if (busy || polling || closed || !restore) return;
+				polling = true;
+				const s = await daemon.call("status").catch(() => undefined);
+				if (!closed && !busy) footer(ctx, s);
+				polling = false;
+			}, 5_000).unref();
 		} else {
+			clearInterval(poll);
 			delete instance[enabledKey];
 			const stop = restore;
 			restore = undefined;
@@ -62,26 +71,16 @@ export default function tailscale(pi: ExtensionAPI) {
 	pi.on("session_start", async (_, ctx) => {
 		closed = false;
 		daemon = new Daemon(getAgentDir());
-		if (instance[enabledKey]) await toggle(ctx, true);
+		if (!instance[enabledKey]) return;
 		try {
-			footer(ctx, await daemon.attach());
+			await toggle(ctx, true);
+			if (!closed) footer(ctx, await daemon.attach());
 		} catch (error) {
+			if (closed) return;
+			restore ??= intercept();
 			footer(ctx);
-			if (ctx.hasUI) ctx.ui.notify(String(error), "error");
+			if (ctx.hasUI) ctx.ui.notify(`Tailscale blocked: ${error}`, "error");
 		}
-		let polling = false;
-		poll = setInterval(async () => {
-			if (busy || polling || closed || !restore) return;
-			polling = true;
-			try {
-				const s = await daemon.call("status");
-				if (!closed && !busy) footer(ctx, s);
-			} catch {
-				if (!closed && !busy) footer(ctx);
-			} finally {
-				polling = false;
-			}
-		}, 5_000).unref();
 	});
 
 	pi.on("session_shutdown", async ({ reason }, ctx) => {
