@@ -89,10 +89,10 @@ Download `pi-tailscale-runtime-linux-amd64.tar.gz` and its `.sha256` file from a
 sha256sum -c pi-tailscale-runtime-linux-amd64.tar.gz.sha256
 ```
 
-Leave the archive compressed. In Pi, specify its path and confirm only if you trust its source. Relative paths resolve from Pi's working directory.
+Leave the archive compressed. If it is in Pi's working directory, run the following command in Pi. Otherwise, adjust the path. Only confirm if you trust the source.
 
 ```text
-/ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core install ./pi-tailscale-runtime-linux-amd64.tar.gz
 /ts core status
 ```
 

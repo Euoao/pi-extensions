@@ -89,10 +89,10 @@ pi install npm:@euoao/pi-tailscale
 sha256sum -c pi-tailscale-runtime-linux-amd64.tar.gz.sha256
 ```
 
-不要解压归档。回到 Pi，指定文件路径，仅在信任来源时确认安装。相对路径以 Pi 当前工作目录为准。
+无需解压。若归档在 Pi 当前工作目录中，可直接在 Pi 里执行以下命令；否则请替换为实际路径。仅在信任文件来源时确认安装。
 
 ```text
-/ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core install ./pi-tailscale-runtime-linux-amd64.tar.gz
 /ts core status
 ```
 

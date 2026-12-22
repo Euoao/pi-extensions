@@ -1,7 +1,4 @@
 node_modules/
-/packages/pi-tailscale/bin/
-/packages/pi-tailscale/dist/
-/packages/pi-tailscale/.runtime/
 *.tgz
 .env
 .env.local
