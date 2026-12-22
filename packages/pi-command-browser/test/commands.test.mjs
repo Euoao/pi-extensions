@@ -120,7 +120,7 @@ test("argument rows preserve the invocation name and match labels, values and tr
 		["fast:1 usage", "Stats", "Show statistics"], ["fast:1 config", "Config", undefined],
 	]);
 	assert.deepEqual(await getArguments({ getSuggestions: async () => null }, fast, signal), []);
-	const expanded = { command: fast, items: args };
+	const expanded = new Map([[fast, args]]);
 	assert.deepEqual(searchCommands([groups[0]], "", undefined, expanded)[0][1], [usage, fast, ...args]);
 	for (const query of ["stats", "fast:1 usage", "统计"]) {
 		const hits = searchCommands(groups, query, new Map([[args[0], "统计"]]), expanded);
@@ -240,6 +240,9 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 		else process.env.PI_CODING_AGENT_DIR = previous;
 		rmSync(agent, { recursive: true });
 	});
+	mkdirSync(join(agent, "pi-command-browser"));
+	writeFileSync(join(agent, "pi-command-browser", "settings.json"), JSON.stringify({ enabled: true, ...config }));
+	const translatedBatches = [];
 	const late = Promise.withResolvers();
 	let requests = 0;
 	const provider = new CombinedAutocompleteProvider([{
@@ -255,7 +258,14 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 	let editor;
 	const tui = { terminal: { rows: 20 }, requestRender() {} };
 	const theme = { bold: s => s, fg: (_, s) => s };
-	const context = { mode: "tui", ui: {
+	const context = { mode: "tui", modelRegistry: {
+		find: () => model,
+		async complete(_, request) {
+			const texts = Object.values(JSON.parse(request.messages[0].content));
+			translatedBatches.push(texts);
+			return { stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ ...texts.map(text => `译 ${text}`) }) }] };
+		},
+	}, ui: {
 		addAutocompleteProvider(factory) { assert.equal(factory(provider), provider); },
 		setEditorText(text) { editor = text; },
 		async custom(factory) {
@@ -265,7 +275,7 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 			const key = data => { panel.handleInput(data); return render(); };
 			const tick = () => new Promise(resolve => setImmediate(resolve));
 			assert.match(key("\r"), /╭ npm:@example\/pi-usage \(2\)/);
-			assert.match(render(), /←→ h\/l Fold\/Expand/);
+			assert.match(render(), /Space Toggle  a Expand All/);
 			assert.equal(requests, 0);
 			assert.match(key("\x1b[C"), /Loading/);
 			key("j");
@@ -292,13 +302,22 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 			await tick();
 			assert.match(key("j"), /› +Stats/);
 			assert.match(key("q"), /Plugin commands/);
-			assert.match(key("j"), /› +\/fast:1/);
-			key("l");
+			assert.match(key("j"), /› +▸ \/fast:1/);
+			key("t");
 			await tick();
-			assert.match(render(), /Stats  Show statistics/);
-			assert.doesNotMatch(key("h"), /Stats/);
-			key("l");
+			assert.match(render(), /译 Show usage/);
+			assert.match(key(" "), /t Translate missing/);
+			assert.deepEqual(translatedBatches, [["Show usage"]]);
+			key("t");
 			await tick();
+			assert.match(render(), /Stats  译 Show statistics/);
+			assert.deepEqual(translatedBatches, [["Show usage"], ["Show statistics"]]);
+			assert.match(key("t"), /Stats  Show statistics/);
+			assert.doesNotMatch(key(" "), /Stats/);
+			assert.match(key("a"), /Stats/);
+			assert.doesNotMatch(key("a"), /Stats/);
+			key("l");
+			assert.equal(requests, 3);
 			assert.match(key("j"), /› +Stats/);
 			key("\r");
 			panel.dispose();
@@ -308,4 +327,47 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 	start({}, context);
 	await command.handler("pi-usage", context);
 	assert.equal(editor, "/fast:1 usage");
+
+	const batchPkg = { ...pkg, source: "npm:batch" };
+	const batchCommands = Array.from({ length: 6 }, (_, i) => ({ ...fast, name: `cmd${i}`, sourceInfo: batchPkg }));
+	commands.push(...batchCommands);
+	const waiting = Promise.withResolvers();
+	const seen = [];
+	let delay = true;
+	context.ui.addAutocompleteProvider = factory => factory({
+		async getSuggestions([line]) {
+			seen.push(line);
+			if (delay) await waiting.promise;
+			return { prefix: "", items: [{ value: "child", label: `child-${line.trim()}` }] };
+		},
+	});
+	context.ui.custom = async factory => {
+		const panel = factory(tui, theme, getKeybindings(), () => {});
+		const key = data => { panel.handleInput(data); return panel.render(100).join("\n"); };
+		const tick = () => new Promise(resolve => setImmediate(resolve));
+		tui.terminal.rows = 40;
+		assert.match(key("a"), /a Cancel/);
+		assert.equal(seen.length, 4);
+		key("a");
+		waiting.resolve();
+		await tick();
+		assert.equal(seen.length, 4);
+		delay = false;
+		for (const char of "/cmd2\r") key(char);
+		key("a");
+		await tick();
+		assert.deepEqual(seen.slice(4), ["/cmd2 "]);
+		assert.match(key("\x1b"), /child-\/cmd2/);
+		key("a");
+		await tick();
+		const screen = panel.render(100).join("\n");
+		assert.equal(screen.match(/child-/g).length, 6);
+		assert.match(screen, /a Collapse All/);
+		assert.doesNotMatch(key("a"), /child-/);
+		assert.equal(key("a").match(/child-/g).length, 6);
+		assert.equal(seen.length, 10);
+		panel.dispose();
+	};
+	start({}, context);
+	await command.handler("npm:batch", context);
 });

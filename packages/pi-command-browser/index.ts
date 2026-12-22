@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionCommandContext, SlashCommandInfo, Theme } f
 import type { AutocompleteProvider } from "@earendil-works/pi-tui";
 
 type Argument = SlashCommandInfo & { argumentLabel: string };
-type Expansion = { command: SlashCommandInfo; items: Argument[] };
+type Expansion = Map<SlashCommandInfo, Argument[]>;
 
 export async function getArguments(provider: AutocompleteProvider, command: SlashCommandInfo, signal: AbortSignal) {
 	const line = `/${command.name} `;
@@ -30,7 +30,7 @@ function pluginName({ sourceInfo }: SlashCommandInfo) {
 
 export function searchCommands(groups: CommandGroups, value: string, translations?: Translations, expanded?: Expansion): CommandGroups {
 	const query = value.trim().toLowerCase();
-	if (!query && !expanded) return groups;
+	if (!query && !expanded?.size) return groups;
 	const results: CommandGroups = [];
 	for (const [plugin, commands] of groups) {
 		const showAll = plugin.toLowerCase().includes(query);
@@ -38,8 +38,9 @@ export function searchCommands(groups: CommandGroups, value: string, translation
 			`/${cmd.name} ${cmd.description ?? ""} ${translations?.get(cmd) ?? ""}`.toLowerCase().includes(query);
 		const hits = commands.flatMap(cmd => {
 			const hit = matches(cmd);
-			if (cmd !== expanded?.command) return hit ? [cmd] : [];
-			const items = hit ? expanded.items : expanded.items.filter(item => matches(item) || item.argumentLabel.toLowerCase().includes(query));
+			const children = expanded?.get(cmd);
+			if (!children) return hit ? [cmd] : [];
+			const items = hit ? children : children.filter(item => matches(item) || item.argumentLabel.toLowerCase().includes(query));
 			return hit || items.length ? [cmd, ...items] : [];
 		});
 		if (hits.length) results.push([plugin, hits]);
@@ -54,9 +55,13 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 	let groups = all;
 	const translations: Translations = new Map();
 	let translated = false;
-	let expanded: Expansion | undefined;
+	let expanded: Expansion = new Map();
+	const cache: Expansion = new Map();
+	const loading = new Set<SlashCommandInfo>();
+	const failed = new Set<SlashCommandInfo>();
+	const isCommand = (cmd: SlashCommandInfo) => !("argumentLabel" in cmd);
 	function commandCount(commands: SlashCommandInfo[]) {
-		return expanded ? commands.filter(c => !("argumentLabel" in c)).length : commands.length;
+		return expanded.size ? commands.filter(isCommand).length : commands.length;
 	}
 	type Row = { text: string; plugin?: string; command?: SlashCommandInfo };
 	function sections(theme?: Theme, details = false): Row[] {
@@ -64,8 +69,9 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 		return groups.flatMap(([plugin, commands]) => {
 			const title = `${plugin} (${commandCount(commands)})`;
 			const lines = commands.map(cmd => {
+				const marker = loading.has(cmd) ? "… " : expanded.has(cmd) ? "▾ " : cache.get(cmd)?.length ? "▸ " : "";
 				const label = "argumentLabel" in cmd ? `    ${cmd.argumentLabel}` :
-					(cmd === expanded?.command ? "▾ " : "") + (theme?.bold(`/${cmd.name}`) ?? `/${cmd.name}`);
+					marker + (theme?.bold(`/${cmd.name}`) ?? `/${cmd.name}`);
 				const help = translated ? translations.get(cmd) ?? cmd.description : cmd.description;
 				return { command: cmd, text: `  ${label}${help ? `  ${help}` : ""}` };
 			});
@@ -78,7 +84,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 	const input = await ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
 		let scope = all;
 		let selected = 0;
-		let parent: { query: string; selected: number; top: number; translated: boolean; expanded?: Expansion } | undefined;
+		let parent: { query: string; selected: number; top: number; translated: boolean; expanded: Expansion } | undefined;
 		let restoreTop: number | undefined;
 		const starts: number[] = [];
 		function buildBlocks() {
@@ -105,60 +111,124 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 		let status = "";
 		const refreshLabel = "[r Retranslate]";
 		let refreshX = -1;
-		let lookup: AbortController | undefined;
+		let lookup: { controller: AbortController; batch: boolean; total: number; completed: number } | undefined;
 		let revealSelection = false;
 		function cancelLookup() {
-			lookup?.abort();
+			if (!lookup) return;
+			lookup.controller.abort();
 			lookup = undefined;
+			loading.clear();
+			view.invalidate();
 		}
 		function current() { return blocks[selected]?.command; }
-		function refresh(focus?: SlashCommandInfo) {
+		function owner() {
+			const cmd = current();
+			if (!cmd || isCommand(cmd)) return cmd;
+			return blocks.slice(0, selected).findLast(row => row.command && isCommand(row.command))?.command;
+		}
+		function refresh(focus?: SlashCommandInfo | string) {
 			groups = searchCommands(scope, search.getValue(), translations, expanded);
 			view.invalidate();
-			const index = focus && blocks.findIndex(row => row.command === focus);
-			selected = Math.max(0, index ?? 0);
-			revealSelection = index !== undefined && index >= 0;
+			const index = focus === undefined ? -1 : blocks.findIndex(row => row.command === focus || row.plugin === focus);
+			selected = Math.max(0, index);
+			revealSelection = index >= 0;
 			if (!revealSelection) view.scrollToStart();
 		}
-		async function expand() {
-			const command = current();
-			if (!command || "argumentLabel" in command || command === expanded?.command || lookup) return;
-			if (!provider) {
-				status = "Completions unavailable";
+		function selection() { return current() ?? blocks[selected]?.plugin; }
+		function visibleCommands() { return groups.flatMap(([, commands]) => commands.filter(isCommand)); }
+		function targets(commands: SlashCommandInfo[]) {
+			const open = commands.some(cmd => expanded.has(cmd));
+			return commands.filter(cmd => !expanded.has(cmd) && (!open || !failed.has(cmd)) && cache.get(cmd)?.length !== 0);
+		}
+		async function expand(commands: SlashCommandInfo[], batch: boolean) {
+			if (!provider || lookup || !commands.length) {
+				if (!provider) status = "Completions unavailable";
 				return;
 			}
-			const request = new AbortController();
-			lookup = request;
 			status = "";
-			try {
-				const items = await getArguments(provider, command, request.signal);
-				if (request.signal.aborted) return;
-				lookup = undefined;
-				if (items.length) {
-					expanded = { command, items };
-					refresh(command);
-				} else status = "No completions";
-			} catch {
-				if (request.signal.aborted) return;
-				lookup = undefined;
-				status = "Completion lookup failed";
+			const queue: SlashCommandInfo[] = [];
+			for (const command of commands) {
+				const items = cache.get(command);
+				if (!items) queue.push(command);
+				else if (items.length) expanded.set(command, items);
+				else status = "No completions";
 			}
+			if (!queue.length) return refresh(selection());
+			const request = { controller: new AbortController(), batch, total: queue.length, completed: 0 };
+			lookup = request;
+			const { signal } = request.controller;
+			let failures = 0;
+			let scheduled = false;
+			const work = queue.values();
+			const worker = async () => {
+				for (const command of work) {
+					loading.add(command);
+					try {
+						const items = await getArguments(provider, command, signal);
+						if (signal.aborted) return;
+						failed.delete(command);
+						cache.set(command, items);
+						if (items.length) expanded.set(command, items);
+					} catch {
+						if (signal.aborted) return;
+						failed.add(command);
+						failures++;
+					}
+					loading.delete(command);
+					request.completed++;
+					if (batch && !scheduled) {
+						scheduled = true;
+						setImmediate(() => {
+							scheduled = false;
+							if (lookup !== request) return;
+							refresh(selection());
+							tui.requestRender();
+						});
+					}
+				}
+			};
+			const workers = Array.from({ length: Math.min(4, queue.length) }, worker);
+			refresh(selection());
+			await Promise.all(workers);
+			if (signal.aborted) return;
+			lookup = undefined;
+			if (failures) status = batch ? `${failures} lookups failed` : "Completion lookup failed";
+			else if (!commands.some(cmd => expanded.has(cmd))) status = "No completions";
+			refresh(selection());
 			tui.requestRender();
 		}
-		function collapse() {
+		function toggleOne(open?: boolean) {
+			const command = owner();
+			if (!command || lookup?.batch) return;
+			status = "";
+			if (open ?? !(expanded.has(command) || loading.has(command))) {
+				if (!expanded.has(command)) void expand([command], false);
+			} else {
+				cancelLookup();
+				expanded.delete(command);
+				refresh(command);
+			}
+		}
+		function toggleAll() {
+			const commands = visibleCommands();
+			const cancel = lookup?.batch;
 			cancelLookup();
 			status = "";
-			if (!expanded) return;
-			const command = expanded.command;
-			expanded = undefined;
-			refresh(command);
+			const remaining = targets(commands);
+			if (!cancel && remaining.length) return void expand(remaining, true);
+			const focus = owner() ?? selection();
+			for (const command of commands) {
+				expanded.delete(command);
+				failed.delete(command);
+			}
+			refresh(focus);
 		}
 		function switchPanel(index?: number) {
 			if (index !== undefined) {
 				const group = all.find(([name]) => name === blocks[index]?.plugin);
 				if (!group || parent) return;
 				parent = { query: search.getValue(), selected: index, top: view.scrollTop, translated, expanded };
-				expanded = undefined;
+				expanded = new Map();
 				scope = [group];
 				search.setValue("");
 				refresh();
@@ -184,13 +254,13 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 		function move(delta: number) {
 			const count = blocks.length;
 			if (editing || count < 2) return scroll(delta);
-			cancelLookup();
+			if (!lookup?.batch) cancelLookup();
 			status = "";
 			selected = Math.max(0, Math.min(count - 1, selected + delta));
 			revealSelection = true;
 		}
 		function scroll(delta: number) {
-			cancelLookup();
+			if (!lookup?.batch) cancelLookup();
 			revealSelection = false;
 			view.scrollBy(delta);
 			if (groups.length) {
@@ -198,12 +268,14 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				selected = first >= 0 ? first : starts.findLastIndex(row => row <= view.scrollTop);
 			}
 		}
+		const missing = (cmd: SlashCommandInfo) => !!cmd.description?.trim() && !translations.has(cmd);
+		function needsTranslation() {
+			return scope.some(([, cmds]) => cmds.some(missing)) || [...expanded.values()].some(items => items.some(missing));
+		}
 		async function toggleTranslation(force = false) {
 			if (!config || pending) return;
 			status = "";
-			const items = expanded?.items ?? [];
-			const ready = (c: SlashCommandInfo) => !c.description || translations.has(c);
-			if (!force && (translated || (items.every(ready) && scope.every(([, cmds]) => cmds.every(ready))))) {
+			if (!force && !needsTranslation()) {
 				translated = !translated;
 			} else {
 				const request = new AbortController();
@@ -211,7 +283,9 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				pending = request;
 				tui.requestRender();
 				try {
-					const result = await translate(ctx.modelRegistry, config, scope,
+					const plugins = force ? scope : scope.filter(([, cmds]) => cmds.some(missing));
+					const items = [...expanded.values()].flat().filter(item => force || missing(item));
+					const result = await translate(ctx.modelRegistry, config, plugins,
 						AbortSignal.any([request.signal, timeout]), force, items);
 					if (request.signal.aborted) return;
 					for (const [cmd, value] of result.translations) translations.set(cmd, value);
@@ -224,7 +298,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				}
 				pending = undefined;
 			}
-			refresh(current());
+			refresh(selection());
 			tui.requestRender();
 		}
 		return {
@@ -249,8 +323,10 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				else if (matchesKey(data, "j")) move(1);
 				else if (matchesKey(data, "k")) move(-1);
 				else if (matchesKey(data, "q")) return switchPanel();
-				else if (matchesKey(data, "right") || matchesKey(data, "l")) void expand();
-				else if (matchesKey(data, "left") || matchesKey(data, "h")) collapse();
+				else if (matchesKey(data, "space")) toggleOne();
+				else if (matchesKey(data, "a")) toggleAll();
+				else if (matchesKey(data, "right") || matchesKey(data, "l")) toggleOne(true);
+				else if (matchesKey(data, "left") || matchesKey(data, "h")) toggleOne(false);
 				else if (keys.matches(data, "tui.select.confirm")) {
 					if (blocks[selected]?.plugin) return switchPanel(selected);
 					const cmd = current();
@@ -312,14 +388,18 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				const stats = inner >= 48 ? ` · ${groups.length} plugins · ${count} commands` : "";
 				const heading = parent ? `${scope[0][0]} (${count})` : `Plugin commands${stats}`;
 				const title = truncateToWidth(` ${heading}${progress} `, inner);
-				const nav = inner < 68 ? " ↑↓ j/k  ←→ h/l" : " ↑↓ j/k Select  ←→ h/l Fold/Expand";
-				let actions = `${nav}  Enter ${current() ? "Fill" : "Details"}  q ${parent ? "Back" : "Close"}  / Search`;
+				const available = visibleCommands();
+				const batchAction = lookup?.batch ? "Cancel" : targets(available).length ? "Expand All" :
+					available.some(cmd => expanded.has(cmd)) ? "Collapse All" : "";
+				let actions = ` Space Toggle${batchAction ? `  a ${batchAction}` : ""}  Enter ${current() ? "Fill" : "Details"}  / Search  q ${parent ? "Back" : "Close"}`;
+				if (inner >= 90) actions = " ↑↓ j/k " + actions;
 				if (editing) actions = " Enter Keep  Esc Clear";
 				if (pending) actions = " Translating…  " + actions.trimStart();
-				else if (lookup) actions = " Loading…  " + actions.trimStart();
+				else if (lookup) actions = ` Loading ${lookup.completed}/${lookup.total}… ${actions}`;
 				else if (status) actions = ` ${status}  ${actions.trimStart()}`;
 				if (!editing && config && !pending) {
-					actions += `  t ${translated ? "Original" : config.language}  `;
+					const action = translated && needsTranslation() ? "Translate missing" : translated ? "Original" : config.language;
+					actions = ` t ${action}  ${actions.trimStart()}  `;
 					if (visibleWidth(actions + refreshLabel) <= inner) refreshX = 1 + visibleWidth(actions);
 					actions += refreshX >= 0 ? refreshLabel : "r Redo";
 				}

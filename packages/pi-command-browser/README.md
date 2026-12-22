@@ -36,20 +36,22 @@ In an existing Pi session, run `/reload`, then `/commands`.
 
 In the overview or plugin details, use `j` / `k` to select a command such as `/context`, and press `→` to see `usage`, `injections`, `config`, and their descriptions. Press `↓` to select `usage`, then `Enter` to close the overlay and put `/context usage` in the editor **without running it**.
 
-Only `→` or `l` asks Pi for the suggestions you would see after typing `/<command> ` with a trailing space. One command expands at a time. Search includes its suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
+`Space` toggles the selected command. `a` expands all matching commands, then collapses them on the next press. During a batch, press `a` to cancel and collapse. Lookups run four at a time and successful results (including empty ones) are reused until you close the overlay. Search includes expanded suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
 
 ### Controls
 
 | Key | Overview | Plugin details |
 | --- | --- | --- |
 | `j` / `k` or `↓` / `↑` | Select a plugin heading, command or suggestion | Select a command or suggestion |
+| `Space` | Toggle the selected command | Same |
+| `a` | Expand / collapse all matches, or cancel and collapse | Within this plugin only |
 | `←` / `h` | Collapse suggestions or cancel lookup | Collapse suggestions or cancel lookup |
 | `→` / `l` | Expand suggestions inline | Expand suggestions |
 | `Enter` | Open details on a heading; otherwise fill the editor | Fill the editor with the selected command |
 | `PgUp` / `PgDn` | Page through results | Page through commands |
 | `/` | Search the listed plugins | Search this plugin |
 | `q` | Close the overlay | Return to the overview |
-| `t` | Toggle translated descriptions | Toggle for this plugin |
+| `t` | Translate missing descriptions or toggle translations | Within this plugin only |
 | `r` | Force a fresh translation | Retranslate this plugin only |
 
 Search matches plugin names, command names, descriptions, and translations already loaded in the overlay. While typing, letter shortcuts insert text. `Enter` keeps the filter and resumes navigation. `Esc` clears the search first; with no active search it goes back or closes the overlay. In fullscreen mode, you can also click a plugin heading or scroll with the mouse wheel.
@@ -60,7 +62,7 @@ Translation is **off by default**. Browsing and searching never require a model 
 
 1. Run `/commands-settings`, choose **Configure translation**, then select a model already available in Pi. This does not switch your chat model.
 2. Enter a target language, for example `简体中文`, `English`, or `ja`.
-3. Open `/commands` and press `t` to view translations. Press `t` again for the originals. Use `r` or click **[r Retranslate]** to bypass the cache.
+3. Open `/commands` and press `t` to view translations. If expanding a command reveals untranslated descriptions, `t Translate missing` fills in only those gaps. Once translations are complete, `t` switches back to the originals. Use `r` or click **[r Retranslate]** to bypass the cache.
 
 **To translate just one plugin, open its details first.** Searching inside the overlay only filters what you see. In the overview, translation covers every plugin included by the initial `/commands [filter]` command.
 
