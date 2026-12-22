@@ -13,10 +13,10 @@ Installing this Pi package does **not** install or start its network core. Open 
 Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it, then install the archive by absolute path in Pi:
 
 ```text
-/ts core install /absolute/path/to/pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
 ```
 
-Confirm the prompt, then run `/ts core status`. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
+Confirm the prompt, then run `/ts core status`. An absolute path also works. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
 
 Alternatively, build from the repository root:
 

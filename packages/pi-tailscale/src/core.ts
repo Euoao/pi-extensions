@@ -1,4 +1,5 @@
-import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { Daemon } from "./daemon.ts";
 import { changeCore, installed, latest, newer, protocol, type Source } from "./runtime.ts";
@@ -39,8 +40,9 @@ export async function manageCore(ctx: ExtensionCommandContext, daemon: Daemon, a
 	if (action === "remove") {
 		message = "Remove the shared runtime? Device keys and the saved exit will be kept. Use /ts logout first to revoke the login.";
 	} else if (local) {
-		if (!isAbsolute(local[1])) throw new Error("Provide an absolute archive path");
-		source = { path: local[1] };
+		const path = local[1].startsWith("~/") ? resolve(homedir(), local[1].slice(2)) : local[1];
+		if (!isAbsolute(path)) throw new Error("Provide an absolute archive path or ~/path");
+		source = { path };
 		message = `Install and run this local archive? Only proceed if you trust its source.\n${source.path}`;
 	} else {
 		const release = await latest();

@@ -117,7 +117,7 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 	const tar = spawnSync("tar", ["--format=ustar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0", "-czf", v2, "-C", stage, "manifest.json", "bin", "node_modules"]);
 	assert.equal(tar.status, 0, tar.stderr);
 	first = spawnPi(home, pkg);
-	assert.ok((await first.prompt(`/ts core install ${v1}`)).includes(`Core v${initialVersion} installed`));
+	assert.ok((await first.prompt(`/ts core install ~/${v1.slice(home.length + 1)}`)).includes(`Core v${initialVersion} installed`));
 	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} · Tailscale ${manifest.tailscale}`));
 	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} ·`));
 	second = spawnPi(home, pkg);

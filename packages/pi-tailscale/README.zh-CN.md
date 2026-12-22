@@ -13,10 +13,10 @@
 从该次运行的 **Artifacts** 下载 `pi-tailscale-runtime-linux-amd64`（保留 7 天），解压 ZIP，然后在 Pi 中用归档的绝对路径安装：
 
 ```text
-/ts core install /absolute/path/to/pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
 ```
 
-确认提示后运行 `/ts core status`。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
+确认提示后运行 `/ts core status`。也支持绝对路径。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
 
 也可以在仓库根目录自行构建：
 
