@@ -149,7 +149,7 @@ async function requestTranslations(registry: ModelRegistry, config: Translation,
 }
 
 export async function translate(registry: ModelRegistry, settings: TranslationSettings, groups: CommandGroups,
-	signal: AbortSignal, force = false) {
+	signal: AbortSignal, force = false, suggestions: SlashCommandInfo[] = []) {
 	const { cacheDir, ...config } = settings;
 	const translations: Translations = new Map();
 	const missing = new Set<string>();
@@ -193,8 +193,11 @@ export async function translate(registry: ModelRegistry, settings: TranslationSe
 		}
 		if (changed || (cached && Object.keys(cached).length !== entries.length)) updates.push({ path, identity, entries });
 	}
+	// Dynamic argument descriptions can contain session-specific data. Never cache them on disk.
+	for (const item of suggestions) if (item.description) missing.add(item.description);
 	const fresh = missing.size ? await requestTranslations(registry, config, [...missing], signal) : new Map<string, string>();
 	signal.throwIfAborted();
+	for (const item of suggestions) if (item.description) translations.set(item, fresh.get(item.description)!);
 	for (const { path, identity, entries } of updates) {
 		const commands = Object.fromEntries(entries.map(cmd => {
 			const original = cmd.description!;

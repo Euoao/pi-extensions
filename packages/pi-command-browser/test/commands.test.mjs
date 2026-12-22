@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import register, { searchCommands } from "../index.ts";
+import { test } from "node:test";
+import register, { getArguments, searchCommands } from "../index.ts";
 import { cleanTranslationCache, readTranslation, showSettings, translate } from "../src/i18n.ts";
 
 const pkg = { origin: "package", source: "npm:@example/pi-usage" };
@@ -22,7 +23,9 @@ assert.deepEqual(searchCommands(groups, "missing"), []);
 assert.deepEqual(searchCommands(groups, " "), groups);
 
 const registered = new Map();
+let start;
 register({
+	on(event, handler) { assert.equal(event, "session_start"); start = handler; },
 	getCommands: () => commands,
 	registerCommand(name, spec) { registered.set(name, spec); },
 });
@@ -30,6 +33,7 @@ assert.deepEqual([...registered.keys()].sort(), ["commands", "commands-settings"
 const command = registered.get("commands");
 let text;
 const ctx = { mode: "rpc", ui: { notify(message) { text = message; } } };
+start({}, ctx);
 await command.handler("", ctx);
 assert.match(text, /\/tmp\/a.ts \(1\)\n  \/fast:2/);
 assert.match(text, /\/tmp\/b.ts \(1\)\n  \/other/);
@@ -98,6 +102,32 @@ try {
 }
 
 const signal = new AbortController().signal;
+const [usage, fast] = groups[0][1];
+const args = await getArguments({
+	async getSuggestions(lines, line, col, options) {
+		assert.deepEqual([lines, line, col], [["/fast:1 "], 0, 8]);
+		assert.equal(options.signal, signal);
+		return { prefix: "", items: [
+			{ value: "usage", label: "Stats", description: "Show\nstatistics" },
+			{ value: "config", label: "Config" },
+			{ value: "", label: "Empty" },
+			{ value: "bad\ninput", label: "Unsafe" },
+		] };
+	},
+}, fast, signal);
+test("argument rows preserve the invocation name and match labels, values and translations", async () => {
+	assert.deepEqual(args.map(a => [a.name, a.argumentLabel, a.description]), [
+		["fast:1 usage", "Stats", "Show statistics"], ["fast:1 config", "Config", undefined],
+	]);
+	assert.deepEqual(await getArguments({ getSuggestions: async () => null }, fast, signal), []);
+	const expanded = { command: fast, items: args };
+	assert.deepEqual(searchCommands([groups[0]], "", undefined, expanded)[0][1], [usage, fast, ...args]);
+	for (const query of ["stats", "fast:1 usage", "统计"]) {
+		const hits = searchCommands(groups, query, new Map([[args[0], "统计"]]), expanded);
+		assert.deepEqual(hits, [[pkg.source, [fast, args[0]]]]);
+	}
+});
+
 const calls = [];
 let output;
 let stopReason = "stop";
@@ -116,7 +146,6 @@ const registry = {
 const cacheDir = mkdtempSync(join(tmpdir(), "commands-cache-"));
 const settings = { ...config, cacheDir };
 try {
-	const usage = groups[0][1][0];
 	const other = { name: "test", description: "Show usage" };
 	const both = [groups[0], ["../other", [other]]];
 	output = '```json\n{"0":"查看用量"}\n```';
@@ -157,6 +186,11 @@ try {
 	assert.equal(unsaved.translations.get(usage), "新版译文");
 	await translate(registry, settings, [groups[0]], signal, true);
 	assert.equal((await translate({}, settings, both, signal)).translations.get(usage), "新版译文");
+	output = undefined;
+	const withArgs = await translate(registry, settings, [groups[0]], signal, false, args);
+	assert.deepEqual(calls.at(-1), ["Show statistics"]);
+	assert.equal(withArgs.translations.get(args[0]), "译文 Show statistics");
+	for (const file of readdirSync(cacheDir)) assert.doesNotMatch(readFileSync(join(cacheDir, file), "utf8"), /Show statistics/);
 
 	const day = 86_400_000;
 	const old = new Date(Date.now() - 31 * day);
@@ -187,3 +221,77 @@ try {
 } finally {
 	rmSync(cacheDir, { recursive: true });
 }
+
+// The release workflow runs without installing Pi's peer dependencies.
+test("Pi overlay expands on demand, ignores late replies and fills the editor", async t => {
+	try {
+		import.meta.resolve("@earendil-works/pi-coding-agent");
+		import.meta.resolve("@earendil-works/pi-tui");
+	} catch (error) {
+		if (error.code === "ERR_MODULE_NOT_FOUND") return t.skip("Pi not installed");
+		throw error;
+	}
+	const { CombinedAutocompleteProvider, getKeybindings } = await import("@earendil-works/pi-tui");
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	const agent = mkdtempSync(join(tmpdir(), "commands-overlay-"));
+	process.env.PI_CODING_AGENT_DIR = agent;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+		rmSync(agent, { recursive: true });
+	});
+	const late = Promise.withResolvers();
+	let requests = 0;
+	const provider = new CombinedAutocompleteProvider([{
+		name: fast.name,
+		getArgumentCompletions(prefix) {
+			assert.equal(prefix, "");
+			if (++requests === 1) return late.promise;
+			if (requests === 2) throw new Error("private provider detail");
+			return [{ value: "usage", label: "Stats", description: "Show statistics" }];
+		},
+	}], agent);
+	commands.push(fast, usage);
+	let editor;
+	const tui = { terminal: { rows: 20 }, requestRender() {} };
+	const theme = { bold: s => s, fg: (_, s) => s };
+	const context = { mode: "tui", ui: {
+		addAutocompleteProvider(factory) { assert.equal(factory(provider), provider); },
+		setEditorText(text) { editor = text; },
+		async custom(factory) {
+			let result;
+			const panel = factory(tui, theme, getKeybindings(), value => { result = value; });
+			const render = () => panel.render(80).join("\n");
+			const key = data => { panel.handleInput(data); return render(); };
+			const tick = () => new Promise(resolve => setImmediate(resolve));
+			assert.match(key("\r"), /Plugin details/);
+			assert.equal(requests, 0);
+			assert.match(key("\x1b[C"), /Loading/);
+			key("j");
+			late.resolve([{ label: "Stale", value: "stale" }]);
+			await tick();
+			assert.doesNotMatch(render(), /Stale/);
+			key("\x1b[C");
+			await tick();
+			assert.match(render(), /No completions/);
+			key("k");
+			key("\x1b[C");
+			await tick();
+			assert.match(render(), /Completion lookup failed/);
+			assert.doesNotMatch(render(), /private provider detail/);
+			key("\x1b[C");
+			await tick();
+			assert.match(render(), /Stats  Show statistics/);
+			assert.doesNotMatch(key("\x1b[D"), /Stats/);
+			key("\x1b[C");
+			await tick();
+			assert.match(key("j"), /› +Stats/);
+			key("\r");
+			panel.dispose();
+			return result;
+		},
+	} };
+	start({}, context);
+	await command.handler("pi-usage", context);
+	assert.equal(editor, "/fast:1 usage");
+});

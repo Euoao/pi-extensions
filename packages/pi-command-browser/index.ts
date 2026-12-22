@@ -2,6 +2,24 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { cleanTranslationCache, readTranslation, showSettings, translate, TranslationError, type CommandGroups, type TranslationSettings, type Translations } from "./src/i18n.ts";
 import type { ExtensionAPI, ExtensionCommandContext, SlashCommandInfo, Theme } from "@earendil-works/pi-coding-agent";
+import type { AutocompleteProvider } from "@earendil-works/pi-tui";
+
+type Argument = SlashCommandInfo & { argumentLabel: string };
+type Expansion = { command: SlashCommandInfo; items: Argument[] };
+
+export async function getArguments(provider: AutocompleteProvider, command: SlashCommandInfo, signal: AbortSignal) {
+	const line = `/${command.name} `;
+	const result = await provider.getSuggestions([line], 0, line.length, { signal });
+	if (!result || result.prefix !== "") return [];
+	const clean = (text: string) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").trim();
+	return result.items.flatMap(({ value, label, description }): Argument[] => {
+		if (!value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return [];
+		return [{
+			...command, name: `${command.name} ${value}`, argumentLabel: clean(label ?? "") || value,
+			description: description && clean(description),
+		}];
+	});
+}
 
 function pluginName({ sourceInfo }: SlashCommandInfo) {
 	if (sourceInfo.origin === "package") return sourceInfo.source;
@@ -10,47 +28,60 @@ function pluginName({ sourceInfo }: SlashCommandInfo) {
 	return sourceInfo.path.startsWith(home + sep) ? `~${sourceInfo.path.slice(home.length)}` : sourceInfo.path;
 }
 
-export function searchCommands(groups: CommandGroups, value: string, translations?: Translations): CommandGroups {
+export function searchCommands(groups: CommandGroups, value: string, translations?: Translations, expanded?: Expansion): CommandGroups {
 	const query = value.trim().toLowerCase();
-	if (!query) return groups;
+	if (!query && !expanded) return groups;
 	const results: CommandGroups = [];
 	for (const [plugin, commands] of groups) {
-		const hits = plugin.toLowerCase().includes(query) ? commands : commands.filter(cmd =>
-			`/${cmd.name} ${cmd.description ?? ""} ${translations?.get(cmd) ?? ""}`.toLowerCase().includes(query));
+		const showAll = plugin.toLowerCase().includes(query);
+		const matches = (cmd: SlashCommandInfo) => showAll ||
+			`/${cmd.name} ${cmd.description ?? ""} ${translations?.get(cmd) ?? ""}`.toLowerCase().includes(query);
+		const hits = commands.flatMap(cmd => {
+			const hit = matches(cmd);
+			if (cmd !== expanded?.command) return hit ? [cmd] : [];
+			const items = hit ? expanded.items : expanded.items.filter(item => matches(item) || item.argumentLabel.toLowerCase().includes(query));
+			return hit || items.length ? [cmd, ...items] : [];
+		});
 		if (hits.length) results.push([plugin, hits]);
 	}
 	return results;
 }
 
-async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups, filter: string, config?: TranslationSettings) {
+async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups, filter: string, config?: TranslationSettings, provider?: AutocompleteProvider) {
 	const query = filter.trim().toLowerCase();
 	const all = plugins.filter(([name]) => name.toLowerCase().includes(query));
 	for (const [, commands] of all) commands.sort((a, b) => a.name.localeCompare(b.name));
 	let groups = all;
 	const translations: Translations = new Map();
 	let translated = false;
-	function sections(theme?: Theme) {
+	let expanded: Expansion | undefined;
+	function commandCount(commands: SlashCommandInfo[]) {
+		return expanded ? commands.filter(c => !("argumentLabel" in c)).length : commands.length;
+	}
+	function sections(theme?: Theme, details = false) {
 		if (!groups.length) return [all.length ? "No matches. Press Esc to clear search." : "No matching extension commands. Run /commands to see all."];
-		return groups.map(([plugin, commands]) => {
-			const title = `${plugin} (${commands.length})`;
+		return groups.flatMap(([plugin, commands]) => {
+			const title = `${plugin} (${commandCount(commands)})`;
 			const lines = commands.map(cmd => {
-				const label = theme?.bold(`/${cmd.name}`) ?? `/${cmd.name}`;
+				const label = "argumentLabel" in cmd ? `    ${cmd.argumentLabel}` :
+					(cmd === expanded?.command ? "▾ " : "") + (theme?.bold(`/${cmd.name}`) ?? `/${cmd.name}`);
 				const help = translated ? translations.get(cmd) ?? cmd.description : cmd.description;
 				return `  ${label}${help ? `  ${help}` : ""}`;
 			});
-			return [theme?.fg("accent", title) ?? title, ...lines].join("\n");
+			const section = [theme?.fg("accent", title) ?? title, ...lines];
+			return details ? section : [section.join("\n")];
 		});
 	}
 	if (ctx.mode !== "tui") return ctx.ui.notify(sections().join("\n\n"), "info");
 
 	const { Input, matchesKey, ScrollView, Text, truncateToWidth, visibleWidth } = await import("@earendil-works/pi-tui");
-	await ctx.ui.custom<void>((tui, theme, keys, done) => {
+	const input = await ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
 		let scope = all;
 		let selected = 0;
 		let parent: { query: string; selected: number; top: number; translated: boolean } | undefined;
 		let restoreTop: number | undefined;
 		const starts: number[] = [];
-		function buildBlocks() { return sections(theme).map(s => new Text(s, 1, 0)); }
+		function buildBlocks() { return sections(theme, !!parent).map(s => new Text(s, 1, 0)); }
 		let blocks = buildBlocks();
 		const view = new ScrollView({
 			invalidate() { blocks = buildBlocks(); },
@@ -58,8 +89,8 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				const lines: string[] = [];
 				starts.length = 0;
 				for (const block of blocks) {
-					if (lines.length) lines.push("");
-					starts.push(lines.length);
+					if (lines.length && !parent) lines.push("");
+					if (!parent || lines.length) starts.push(lines.length);
 					lines.push(...block.render(width));
 				}
 				return lines;
@@ -72,11 +103,53 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 		let status = "";
 		const refreshLabel = "[r Retranslate]";
 		let refreshX = -1;
-		function refresh() {
-			groups = searchCommands(scope, search.getValue(), translations);
-			selected = 0;
+		let lookup: AbortController | undefined;
+		let revealSelection = false;
+		function cancelLookup() {
+			lookup?.abort();
+			lookup = undefined;
+		}
+		function current() { return parent ? groups[0]?.[1][selected] : undefined; }
+		function refresh(focus?: SlashCommandInfo) {
+			groups = searchCommands(scope, search.getValue(), translations, expanded);
+			const index = focus && groups[0]?.[1].indexOf(focus);
+			selected = Math.max(0, index ?? 0);
+			revealSelection = index !== undefined && index >= 0;
 			view.invalidate();
-			view.scrollToStart();
+			if (!revealSelection) view.scrollToStart();
+		}
+		async function expand() {
+			const command = current();
+			if (!command || "argumentLabel" in command || command === expanded?.command || lookup) return;
+			if (!provider) {
+				status = "Completions unavailable";
+				return;
+			}
+			const request = new AbortController();
+			lookup = request;
+			status = "";
+			try {
+				const items = await getArguments(provider, command, request.signal);
+				if (request.signal.aborted) return;
+				lookup = undefined;
+				if (items.length) {
+					expanded = { command, items };
+					refresh(command);
+				} else status = "No completions";
+			} catch {
+				if (request.signal.aborted) return;
+				lookup = undefined;
+				status = "Completion lookup failed";
+			}
+			tui.requestRender();
+		}
+		function collapse() {
+			cancelLookup();
+			status = "";
+			if (!expanded) return;
+			const command = expanded.command;
+			expanded = undefined;
+			refresh(command);
 		}
 		function switchPanel(index?: number) {
 			if (index !== undefined) {
@@ -87,15 +160,18 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				search.setValue("");
 				refresh();
 			} else {
-				if (!parent) return done();
+				if (!parent) return done(undefined);
 				scope = all;
 				search.setValue(parent.query);
 				translated = parent.translated;
-				refresh();
-				selected = Math.min(parent.selected, Math.max(0, groups.length - 1));
-				restoreTop = parent.top;
+				const previous = parent;
 				parent = undefined;
+				expanded = undefined;
+				refresh();
+				selected = Math.min(previous.selected, Math.max(0, groups.length - 1));
+				restoreTop = previous.top;
 			}
+			cancelLookup();
 			pending?.abort();
 			pending = undefined;
 			editing = false;
@@ -103,14 +179,18 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 			tui.requestRender();
 		}
 		function move(delta: number) {
-			if (parent || editing || groups.length < 2) return view.scrollBy(delta);
-			selected = Math.max(0, Math.min(groups.length - 1, selected + delta));
-			const start = starts[selected];
-			if (start < view.scrollTop || start + 1 >= view.scrollTop + view.viewportHeight) view.scrollTo(start);
+			const count = parent ? groups[0]?.[1].length ?? 0 : groups.length;
+			if (editing || count < 2) return scroll(delta);
+			cancelLookup();
+			status = "";
+			selected = Math.max(0, Math.min(count - 1, selected + delta));
+			revealSelection = true;
 		}
 		function scroll(delta: number) {
+			cancelLookup();
+			revealSelection = false;
 			view.scrollBy(delta);
-			if (!parent && groups.length) {
+			if (groups.length) {
 				const first = starts.findIndex(row => row >= view.scrollTop && row < view.scrollTop + view.viewportHeight);
 				selected = first >= 0 ? first : starts.findLastIndex(row => row <= view.scrollTop);
 			}
@@ -118,7 +198,9 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 		async function toggleTranslation(force = false) {
 			if (!config || pending) return;
 			status = "";
-			if (!force && (translated || scope.every(([, cmds]) => cmds.every(c => !c.description || translations.has(c))))) {
+			const items = expanded?.items ?? [];
+			const ready = (c: SlashCommandInfo) => !c.description || translations.has(c);
+			if (!force && (translated || (items.every(ready) && scope.every(([, cmds]) => cmds.every(ready))))) {
 				translated = !translated;
 			} else {
 				const request = new AbortController();
@@ -127,7 +209,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				tui.requestRender();
 				try {
 					const result = await translate(ctx.modelRegistry, config, scope,
-						AbortSignal.any([request.signal, timeout]), force);
+						AbortSignal.any([request.signal, timeout]), force, items);
 					if (request.signal.aborted) return;
 					for (const [cmd, value] of result.translations) translations.set(cmd, value);
 					translated = true;
@@ -139,11 +221,11 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				}
 				pending = undefined;
 			}
-			refresh();
+			refresh(current());
 			tui.requestRender();
 		}
 		return {
-			dispose() { pending?.abort(); },
+			dispose() { cancelLookup(); pending?.abort(); },
 			get focused() { return search.focused; },
 			set focused(value: boolean) { search.focused = value; },
 			invalidate() { view.invalidate(); },
@@ -164,10 +246,19 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				else if (matchesKey(data, "j")) move(1);
 				else if (matchesKey(data, "k")) move(-1);
 				else if (matchesKey(data, "q")) return switchPanel();
-				else if (keys.matches(data, "tui.select.confirm")) return switchPanel(selected);
-				else if (matchesKey(data, "t")) void toggleTranslation();
+				else if (parent && matchesKey(data, "right")) void expand();
+				else if (parent && matchesKey(data, "left")) collapse();
+				else if (keys.matches(data, "tui.select.confirm")) {
+					if (!parent) return switchPanel(selected);
+					const cmd = current();
+					if (cmd) return done(`/${cmd.name}`);
+				} else if (matchesKey(data, "t")) void toggleTranslation();
 				else if (matchesKey(data, "r")) void toggleTranslation(true);
-				if (previous !== search.getValue()) refresh();
+				if (previous !== search.getValue()) {
+					cancelLookup();
+					status = "";
+					refresh();
+				}
 				tui.requestRender();
 			},
 			handleMouse(event) {
@@ -202,20 +293,27 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 					view.scrollTo(restoreTop);
 					restoreTop = undefined;
 				}
+				if (revealSelection) {
+					const start = starts[selected];
+					if (start < view.scrollTop || start + 1 >= view.scrollTop + height) view.scrollTo(start);
+					revealSelection = false;
+				}
 				const top = view.scrollTop;
 				const visible = lines.slice(top, top + height);
 				const marker = starts[selected] - top;
-				if (!parent && groups.length && visible[marker]) {
+				if (groups.length && visible[marker]) {
 					visible[marker] = theme.fg("accent", "›") + visible[marker].replace(/^ /, "");
 				}
 				const progress = lines.length > height ? `  ${top + 1}–${top + visible.length}/${lines.length}` : "";
-				const count = groups.reduce((sum, [, commands]) => sum + commands.length, 0);
+				const count = groups.reduce((sum, [, commands]) => sum + commandCount(commands), 0);
 				const stats = inner >= 48 ? ` · ${groups.length} plugins · ${count} commands` : "";
 				const title = truncateToWidth(` ${parent ? "Plugin details" : "Plugin commands"}${stats}${progress} `, inner);
-				let actions = parent ? " q Back  / Search" : " q Close  / Search  ↑↓ j/k  Enter Details";
+				let actions = parent ? " ↑↓ Select  → Expand  ← Collapse  Enter Fill  q Back  / Search" : " q Close  / Search  ↑↓ j/k  Enter Details";
+				if (parent && inner < 64) actions = " → Expand  ← Fold  Enter Fill  q Back  / Search";
 				if (!parent && inner < 40) actions = " q Close  / Search  ↑↓ j/k Enter";
 				if (editing) actions = " Enter Keep  Esc Clear";
 				if (pending) actions = " Translating…  " + actions.trimStart();
+				else if (lookup) actions = " Loading…  " + actions.trimStart();
 				else if (status) actions = ` ${status}  ${actions.trimStart()}`;
 				if (!editing && config && !pending) {
 					actions += `  t ${translated ? "Original" : config.language}  `;
@@ -223,7 +321,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 					actions += refreshX >= 0 ? refreshLabel : "r Redo";
 				}
 				if (!editing && query) actions += "  Esc Clear";
-				const scrollHint = parent && !editing ? "  ↑↓ j/k Scroll  PgUp/PgDn" : "  PgUp/PgDn";
+				const scrollHint = "  PgUp/PgDn";
 				const hint = progress && visibleWidth(actions + scrollHint) <= inner ? actions + scrollHint : actions;
 				const edge = theme.fg("border", "│");
 				return [
@@ -236,6 +334,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 			},
 		};
 	}, { overlay: true, overlayOptions: { anchor: "center", width: 100, margin: { left: 2, right: 2 } } });
+	if (input) ctx.ui.setEditorText(input);
 }
 
 async function loadSettings(ctx: ExtensionCommandContext) {
@@ -252,6 +351,16 @@ async function loadSettings(ctx: ExtensionCommandContext) {
 }
 
 export default function (pi: ExtensionAPI) {
+	let provider: AutocompleteProvider | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") return;
+		// Keep Pi's provider intact, including when it is rebuilt after loading extensions.
+		ctx.ui.addAutocompleteProvider?.(current => {
+			provider = current;
+			return current;
+		});
+	});
+
 	function groups() {
 		const commands = pi.getCommands().filter((cmd) => cmd.source === "extension");
 		return [...Map.groupBy(commands, pluginName)].sort(([a], [b]) => a.localeCompare(b));
@@ -275,7 +384,7 @@ export default function (pi: ExtensionAPI) {
 			} catch {
 				ctx.ui.notify(`Cache cleanup failed. Check ${cacheDir}`, "warning");
 			}
-			return showCommands(ctx, plugins, args, current && { ...current, cacheDir });
+			return showCommands(ctx, plugins, args, current && { ...current, cacheDir }, provider);
 		},
 	});
 

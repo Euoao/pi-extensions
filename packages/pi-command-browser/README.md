@@ -32,12 +32,19 @@ In an existing Pi session, run `/reload`, then `/commands`.
 
 **Know the command but not the plugin?** Open `/commands`, press `/`, type part of a command name or description, and press `Enter` to keep the results. Select a plugin and press `Enter` again to see **all** its commands, including those that did not match. Press `q` to return to the same search and scroll position.
 
+### Browse subcommands
+
+For example, open the details for `pi-context-view`, select `/context`, and press `→` to see `usage`, `injections`, `config`, and their descriptions. Press `↓` to select `usage`, then `Enter` to close the overlay and put `/context usage` in the editor **without running it**.
+
+Only `→` asks Pi for the suggestions you would see after typing `/<command> ` with a trailing space. One command expands at a time. Search includes its suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
+
 ### Controls
 
 | Key | Overview | Plugin details |
 | --- | --- | --- |
-| `j` / `k` or `↓` / `↑` | Select next / previous plugin | Scroll down / up |
-| `Enter` | Open the selected plugin | — |
+| `j` / `k` or `↓` / `↑` | Select next / previous plugin | Select a command or suggestion |
+| `→` / `←` | — | Expand suggestions / collapse or cancel lookup |
+| `Enter` | Open the selected plugin | Fill the editor with the selected command |
 | `PgUp` / `PgDn` | Page through results | Page through commands |
 | `/` | Search the listed plugins | Search this plugin |
 | `q` | Close the overlay | Return to the overview |
@@ -56,7 +63,7 @@ Translation is **off by default**. Browsing and searching never require a model 
 
 **To translate just one plugin, open its details first.** Searching inside the overlay only filters what you see. In the overview, translation covers every plugin included by the initial `/commands [filter]` command.
 
-The selected model receives command descriptions, not your conversation, search terms, or plugin paths. Provider charges may apply. If a request fails, existing cached translations are preserved.
+The selected model receives descriptions, not your conversation, search terms, or plugin paths. Expanding a command never triggers translation. When you turn on translation or press `r` in plugin details, descriptions of expanded suggestions are included. These may contain dynamic data; their translations are kept in memory only. Provider charges may apply. If a request fails, existing cached translations are preserved.
 
 | File under `~/.pi/agent/pi-command-browser/` | Contents |
 | --- | --- |
@@ -92,4 +99,4 @@ npm test           # Run the tests with Node.js 24
 pi -e .            # Try the local source for one session
 ```
 
-Tests use temporary directories and a mock translation model. No API key is required.
+Tests use temporary directories and a mock translation model. No API key is required. The overlay integration test is skipped unless both Pi peer dependencies are installed.

@@ -6,7 +6,7 @@
 
 | Package | Entry point | What it does |
 | --- | --- | --- |
-| [@euoao/pi-command-browser](./packages/pi-command-browser/README.md) | `/commands`, `/commands-settings` | Browse slash commands by plugin, search their descriptions, and optionally translate them with a model you choose. |
+| [@euoao/pi-command-browser](./packages/pi-command-browser/README.md) | `/commands`, `/commands-settings` | Browse slash commands by plugin, expand subcommands and argument suggestions, and search or translate descriptions. |
 
 ## Quick start
 
