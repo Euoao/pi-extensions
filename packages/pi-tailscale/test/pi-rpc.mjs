@@ -79,7 +79,7 @@ function start() {
 				if (newSession) return assert.equal(e.data.cancelled, false);
 				if (message.startsWith("/")) {
 					assert.equal(e.data.disposition, "handled");
-					if (exit || message === "/ts logout") assert.ok(asked);
+					if (exit || message === "/ts logout" || message.startsWith("/ts settings")) assert.ok(asked);
 					return result;
 				}
 			}
@@ -107,12 +107,25 @@ try {
 	assert.equal(await b.prompt("untouched"), "original");
 	await b.prompt("/ts on");
 	assert.equal(await b.prompt("same exit"), "tokyo");
+	const peers = await a.prompt("/ts devices");
+	assert.match(peers, /✓ tokyo · 100\./);
+	assert.match(peers, /● london · 100\./);
+	assert.match(await a.prompt("/ts settings", "Shields Up", false), /shields-up: on/);
+	assert.match(await a.prompt("/ts settings accept-dns off"), /accept-dns: off/);
+	assert.match(await b.prompt("/ts status"), /accept-dns: off/);
+	assert.equal(await b.prompt("exit DNS without tailnet DNS"), "tokyo");
+	assert.match(await b.prompt("/ts settings exit-node-allow-lan-access on"), /exit-node-allow-lan-access: on/);
+	assert.match(await a.prompt("/ts settings shields-up off"), /shields-up: off/);
 	await a.prompt("/ts exit", "None", false);
 	assert.equal(await b.prompt("cancel clear"), "tokyo");
 	assert.match(await a.prompt("/ts exit", "None"), /Exit: none/);
 	assert.match(await b.prompt("/ts status"), /on \(blocked\).*\nShared node: Running.*\nExit: none/);
 	assert.match(await b.prompt("no shared exit"), /error|failed/i);
 	await b.prompt("/ts exit", "tokyo");
+	assert.match(await b.prompt("/ts status"), /accept-dns: off · shields-up: off · exit-node-allow-lan-access: on/);
+	await b.prompt("/ts settings shields-up on");
+	await b.prompt("/ts settings exit-node-allow-lan-access off");
+	await b.prompt("/ts settings accept-dns on");
 	await b.prompt("/ts exit", "london", false);
 	assert.equal(await a.prompt("cancel"), "tokyo");
 	await b.prompt("/ts exit", "london");

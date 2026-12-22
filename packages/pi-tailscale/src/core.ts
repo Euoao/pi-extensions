@@ -3,7 +3,13 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { Daemon } from "./daemon.ts";
 import { changeCore, installed, latest, newer, protocol, type Source } from "./runtime.ts";
 
-export const coreActions = ["status", "install", "check", "update", "remove"];
+export const coreActions = {
+	status: "Show installed and running core versions",
+	install: "Install or repair the core from GitHub or a local archive",
+	check: "Check for stable releases without installing",
+	update: "Verify and switch to a newer stable core",
+	remove: "Remove the runtime but keep device keys",
+};
 
 export async function manageCore(ctx: ExtensionCommandContext, daemon: Daemon, args: string, enabled: boolean) {
 	const { ui } = ctx;
@@ -26,7 +32,7 @@ export async function manageCore(ctx: ExtensionCommandContext, daemon: Daemon, a
 		action = choice === "Check for updates" ? "check" : choice === "Update core" ? "update" : choice === "Uninstall core" ? "remove" : "install";
 	}
 	const local = /^install (.+) ([a-fA-F0-9]{64})$/.exec(action);
-	if (!coreActions.includes(action) && !local) throw new Error(`Usage: /ts core ${coreActions.join(" | ")}`);
+	if (!Object.hasOwn(coreActions, action) && !local) throw new Error(`Usage: /ts core ${Object.keys(coreActions).join(" | ")}`);
 	if (action !== "check" && (enabled || !ctx.isIdle())) throw new Error("Finish the current request and use /ts off before changing the core");
 	let source: Source | undefined;
 	let message: string;

@@ -1,32 +1,25 @@
 import { isIP } from "node:net";
-import { stripVTControlCharacters } from "node:util";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { coreActions, manageCore } from "./src/core.ts";
-import { Daemon, type Status } from "./src/daemon.ts";
+import { manageCore } from "./src/core.ts";
+import { Daemon, type Preference, type Status } from "./src/daemon.ts";
+import { choose, clean, commands, completions, deviceRows, homeRows, label, preferences, prefKeys, settingRows } from "./src/panel.ts";
 import { installed, loadProxy, protocol } from "./src/runtime.ts";
 import { loginLink } from "./src/login.ts";
 import { intercept, route } from "./src/proxy.ts";
 
-const actions = ["login", "exit", "on", "off", "status", "core", "logs", "ip", "logout"] as const;
 // Only the opt-in survives a session replacement, not credentials or a disk preference.
 const enabledKey = Symbol.for("@euoao/pi-tailscale.enabled");
 const instance = globalThis as typeof globalThis & { [enabledKey]?: boolean };
-
-function displayName(value: string) {
-	return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}]/gu, "");
-}
-
-function label(s: Status) {
-	return displayName(s.exits.find(e => e.id === s.exit)?.name || s.exit || "none");
-}
 
 function details(s: Status, enabled: boolean) {
 	return [
 		`This Pi: ${enabled ? (s.ready ? "on" : "on (blocked)") : "off"}`,
 		`Shared node: ${s.state}${s.ip ? ` · ${s.ip}` : ""} · ${s.clients} Pi instance(s)`,
-		`Exit: ${label(s)}${s.exit && !s.ready ? " (unavailable)" : ""}`,
+		`Exit: ${s.exit ? label(s) : "none"}${s.exit && !s.ready ? " (unavailable)" : ""}`,
 		`Core: ${s.version ?? "legacy"} · Approved exit subnets: ${s.subnets ?? "unknown"}`,
+		...(s.hostname ? [`Device: ${clean(s.hostname)} · ${clean(s.tailnet || "Tailnet")} · ${s.online ?? 0} online`] : []),
+		...(s.settings ? [prefKeys.map(key => `${key}: ${s.settings![key] ? "on" : "off"}`).join(" · ")] : []),
 	].join("\n");
 }
 
@@ -97,7 +90,9 @@ export default function tailscale(pi: ExtensionAPI) {
 			await toggle(ctx, true);
 			footer(ctx, s);
 		} catch (error) {
+			if (closed) return;
 			if (instance[enabledKey] && !restore) restore = intercept();
+			footer(ctx);
 			if (ctx.hasUI) ctx.ui.notify(`Tailscale blocked: ${error}`, "error");
 		}
 	});
@@ -123,90 +118,76 @@ export default function tailscale(pi: ExtensionAPI) {
 
 	async function selectExit(ctx: ExtensionCommandContext, s: Status) {
 		if (s.state !== "Running") throw new Error("Sign in with /ts login first");
-		const exits = s.exits.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
-		const none = `${s.exit ? "" : "✓ "}None · no shared exit`;
-		const choices = exits.map(e => `${e.id === s.exit ? "✓ " : ""}${displayName(e.name)} · ${displayName(e.id)}${e.online ? "" : " (offline)"}`);
-		const choice = await ctx.ui.select("Shared Tailscale exit", [none, ...choices]);
-		if (!choice) return s;
-		if (choice === none) {
+		const rows = deviceRows(s.exits, s.exit);
+		rows.unshift({ id: "", label: `${s.exit ? "○" : "✓"} None`, value: "Clear exit", help: "Routing stays blocked until a new exit is ready or you use /ts off." });
+		const choice = await choose(ctx, "Tailscale  /  Exit node", `${s.exits.filter(e => e.online).length} online · shared by ${s.clients} Pi client(s)`, rows, { search: true, selected: s.exit });
+		if (choice === undefined) return s;
+		if (choice === "") {
 			if (!s.exit) return s;
 			s = await daemon.call("status");
 			if (!await ctx.ui.confirm("Clear the shared exit?",
 				`${s.clients} Pi instance(s) connected. This closes all tunnels. Requests using the exit will be blocked until you select another exit or use /ts off.`, { blockedKind: "permission" })) return s;
 			return daemon.call("exit/clear");
 		}
-		const exit = exits[choices.indexOf(choice)];
+		const exit = s.exits.find(e => e.id === choice);
 		if (!exit?.online) throw new Error("Exit node unavailable");
 		if (exit.id === s.exit && s.ready) return s;
 		s = await daemon.call("status");
-		if (!await ctx.ui.confirm(`Switch shared exit to ${displayName(exit.name)}?`,
+		if (!await ctx.ui.confirm(`Switch shared exit to ${clean(exit.name)}?`,
 			`${s.clients} Pi instance(s) connected. This interrupts existing proxied connections for all of them.`, { blockedKind: "permission" })) return s;
 		return daemon.call("exit", exit.id);
 	}
 
+	async function dashboard(ctx: ExtensionCommandContext, selected?: string) {
+		let s: Status | undefined;
+		let subtitle: string;
+		try {
+			s = await attach();
+			subtitle = [s.hostname, s.ip, `${s.clients} Pi client(s)`, s.settings ? "Shared settings" : s.state === "Running" ? "Update core for settings" : "Sign in to start"].filter(Boolean).map(x => clean(x!)).join(" · ");
+		} catch (error) {
+			subtitle = clean((error as Error).message);
+		}
+		footer(ctx, s);
+		const title = `Tailscale  /  ${s?.tailnet ? clean(s.tailnet) : s?.state ?? "Setup"}`;
+		const rows = homeRows(s, !!restore);
+		return choose(ctx, title, subtitle, rows, { selected: selected ?? (s?.state === "Running" && !s.exit ? "exit" : undefined) });
+	}
+
+	async function configure(ctx: ExtensionCommandContext, s: Status, arg: string) {
+		if (s.state !== "Running") throw new Error("Sign in with /ts login first");
+		if (!s.settings) throw new Error("Update the runtime with /ts core for network settings");
+		const choice = arg || await choose(ctx, "Tailscale  /  Network settings", `Shared by ${s.clients} Pi client(s)`, settingRows(s));
+		if (!choice) return s;
+		const [key, value, extra] = choice.split(/\s+/);
+		if (!Object.hasOwn(preferences, key) || extra || (value && value !== "on" && value !== "off")) {
+			throw new Error(`Usage: /ts settings <${prefKeys.join(" | ")}> [on | off]`);
+		}
+		const pref = key as Preference;
+		const next = value ? value === "on" : !s.settings[pref];
+		if (next === s.settings[pref]) return s;
+		const setting = preferences[pref];
+		if (!await ctx.ui.confirm(`Turn ${setting.label} ${next ? "on" : "off"}?`,
+			`${setting.help}\n\n${s.clients} Pi instance(s) connected. This changes the shared device and closes active tunnels.`, { blockedKind: "permission" })) return s;
+		if (closed || !ctx.isIdle()) throw new Error("Wait for the current request to finish");
+		return daemon.call("settings", `${pref}=${next ? "on" : "off"}`);
+	}
+
 	pi.registerCommand("ts", {
-		description: "Manage the shared Tailscale exit and route this Pi instance",
-		getArgumentCompletions(prefix) {
-			const choices = prefix.startsWith("core ") ? coreActions.map(a => `core ${a}`) : actions;
-			return choices.filter(a => a.startsWith(prefix)).map(a => ({ value: a, label: a }));
-		},
+		description: "Open Tailscale · routing, devices, exit node and settings",
+		getArgumentCompletions: completions,
 		async handler(args, ctx) {
 			if (!ctx.hasUI) throw new Error("/ts requires interactive Pi or RPC");
 			if (busy) return ctx.ui.notify("Tailscale is busy. Try again.", "warning");
 			busy = true;
 			try {
-				let action: string | undefined = args.trim();
-				if (!action) {
-					let title: string;
-					let choices: string[];
-					try {
-						const core = runtime();
-						const running = await daemon.running();
-						title = running ? details(running, !!restore) : `Tailscale core v${core.version} · stopped`;
-						choices = actions.filter(a => a !== (restore ? "on" : "off"));
-					} catch (error) {
-						title = (error as Error).message;
-						choices = restore ? ["off", "core"] : ["core install", "core"];
-					}
-					action = await ctx.ui.select(title, choices);
-				}
-				if (!action) return;
-				if (action === "core" || action.startsWith("core ")) return await manageCore(ctx, daemon, action.slice(4).trim(), !!restore);
-				if (action === "off") {
-					if (!restore) return ctx.ui.notify("Tailscale routing is already off", "info");
-					await toggle(ctx, false);
-					footer(ctx);
-					return ctx.ui.notify("Tailscale routing off for this Pi", "info");
-				}
-				let s = await attach();
-				switch (action) {
-					case "login": s = await login(ctx, s); break;
-					case "exit": s = await selectExit(ctx, s); break;
-					case "logs": {
-						const { logs } = await daemon.call("logs");
-						return ctx.ui.notify(logs?.map(displayName).join("\n") || "No recent tunnel attempts", "info");
-					}
-					case "on":
-						if (restore) break;
-						await toggle(ctx, true);
-						break;
-					case "status": break;
-					case "logout":
-						if (!await ctx.ui.confirm("Sign out the shared Tailscale node?",
-							`${s.clients} Pi instance(s) connected. Proxied requests will be blocked until login and exit selection.`, { blockedKind: "permission" })) return;
-						s = await daemon.call("logout");
-						break;
-					case "ip": {
-						if (!restore || !s.ready) throw new Error("Select an exit and use /ts on first");
-						const res = await fetch("https://api.ipify.org", { signal: AbortSignal.timeout(10_000), redirect: "error" });
-						const ip = (await res.text()).trim();
-						if (!res.ok || !isIP(ip)) throw new Error("Could not verify public IP");
-						return ctx.ui.notify(`Tailscale public IP: ${ip}`, "info");
-					}
-					default: throw new Error(`Usage: /ts ${actions.join(" | ")}`);
-				}
-				footer(ctx, s);
-				ctx.ui.notify(details(s, !!restore), restore && !s.ready ? "warning" : "info");
+				const direct = args.trim();
+				let selected: string | undefined;
+				do {
+					const action = direct || await dashboard(ctx, selected);
+					if (!action || closed) return;
+					selected = action === "on" ? "off" : action === "off" ? "on" : action;
+					await execute(ctx, action, !direct);
+				} while (!direct && ctx.mode === "tui" && !closed);
 			} catch (error) {
 				if (!closed) ctx.ui.notify(String(error), "error");
 			} finally {
@@ -214,4 +195,54 @@ export default function tailscale(pi: ExtensionAPI) {
 			}
 		},
 	});
+
+	async function execute(ctx: ExtensionCommandContext, action: string, fromPanel: boolean) {
+		if (action === "core" || action.startsWith("core ")) return manageCore(ctx, daemon, action.slice(4).trim(), !!restore);
+		if ((action === "off" || action === "on") && !ctx.isIdle()) throw new Error("Wait for the current request to finish");
+		if (action === "off") {
+			await toggle(ctx, false);
+			footer(ctx);
+			if (!fromPanel) ctx.ui.notify("Tailscale routing off for this Pi", "info");
+			return;
+		}
+		let s = await attach();
+		if (action === "settings" || action.startsWith("settings ") || Object.hasOwn(preferences, action)) {
+			s = await configure(ctx, s, action.replace(/^settings\b/, "").trim());
+		} else {
+			switch (action) {
+				case "login": s = await login(ctx, s); break;
+				case "devices": {
+					if (s.state !== "Running") throw new Error("Sign in with /ts login first");
+					if (s.online === undefined) throw new Error("Update the runtime with /ts core to browse devices");
+					const { devices = [] } = await daemon.call("devices");
+					const rows = deviceRows(devices, s.exit);
+					if (ctx.mode !== "tui") return ctx.ui.notify(rows.map(r => `${r.label} · ${r.value}`).join("\n") || "No online devices", "info");
+					await choose(ctx, "Tailscale  /  Online devices", `${rows.length} online · ✓ selected exit`, rows, { search: true, browse: true });
+					return;
+				}
+				case "exit": s = await selectExit(ctx, s); break;
+				case "logs": {
+					const { logs } = await daemon.call("logs");
+					return ctx.ui.notify(logs?.map(clean).join("\n") || "No recent tunnel attempts", "info");
+				}
+				case "on": await toggle(ctx, true); break;
+				case "status": break;
+				case "logout":
+					if (!await ctx.ui.confirm("Sign out the shared Tailscale node?",
+						`${s.clients} Pi instance(s) connected. Proxied requests will be blocked until login and exit selection.`, { blockedKind: "permission" })) return;
+					s = await daemon.call("logout");
+					break;
+				case "ip": {
+					if (!restore || !s.ready) throw new Error("Select an exit and use /ts on first");
+					const res = await fetch("https://api.ipify.org", { signal: AbortSignal.timeout(10_000), redirect: "error" });
+					const ip = (await res.text()).trim();
+					if (!res.ok || !isIP(ip)) throw new Error("Could not verify public IP");
+					return ctx.ui.notify(`Tailscale public IP: ${ip}`, "info");
+				}
+				default: throw new Error(`Usage: /ts ${Object.keys(commands).join(" | ")}`);
+			}
+		}
+		footer(ctx, s);
+		if (!fromPanel) ctx.ui.notify(details(s, !!restore), restore && !s.ready ? "warning" : "info");
+	}
 }

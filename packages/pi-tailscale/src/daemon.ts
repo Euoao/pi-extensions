@@ -6,14 +6,20 @@ import { Agent, request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-export type Exit = { id: string; name: string; online: boolean };
+export type Device = { id: string; name: string; online: boolean; ip?: string; os?: string; exit?: boolean };
+export type Preference = "accept-dns" | "shields-up" | "exit-node-allow-lan-access";
 export type Status = {
 	version?: string;
 	protocol?: number;
 	state: string;
 	ip: string;
 	exit: string;
-	exits: Exit[];
+	exits: Device[];
+	hostname?: string;
+	tailnet?: string;
+	online?: number;
+	devices?: Device[];
+	settings?: Record<Preference, boolean>;
 	ready: boolean;
 	clients: number;
 	subnets?: number;
@@ -106,8 +112,9 @@ export class Daemon {
 		throw new Error("Tailscale daemon did not start. Check the helper binary and state directory.");
 	}
 
-	call(action: "status" | "stop" | "logs" | "login" | "exit" | "exit/clear" | "logout", id?: string): Promise<Status> {
-		const path = `/${action}${id ? `?id=${encodeURIComponent(id)}` : ""}`;
+	call(action: "status" | "stop" | "logs" | "login" | "exit" | "exit/clear" | "logout" | "devices" | "settings", arg?: string): Promise<Status> {
+		const key = action === "settings" ? "setting" : "id";
+		const path = `/${action}${arg ? `?${key}=${encodeURIComponent(arg)}` : ""}`;
 		return new Promise((resolve, reject) => {
 			const req = request({
 				method: "POST", path, socketPath: this.socket, agent: this.agent,

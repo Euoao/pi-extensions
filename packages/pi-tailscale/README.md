@@ -53,7 +53,9 @@ Open another Pi process with the same extension and run `/ts on` to use the same
 
 | Command | Scope | Effect |
 | --- | --- | --- |
-| `/ts` | This process | Open the menu. |
+| `/ts` | Dashboard | View the device, tailnet, IP, routing, exit and shared settings. Use arrows to move, Enter to select, Esc to go back. Type `/ts ` with a trailing space for command hints. |
+| `/ts devices` | Shared | Browse other online, unexpired peers. Type a name or IP to filter; `✓` marks the current exit. |
+| `/ts settings` | Shared | View and toggle network preferences, or use `/ts settings <key> on\|off`. |
 | `/ts status` | Both | Show this process's routing, node state, Tailscale IP, exit and connected Pi count (including instances with routing off). |
 | `/ts core` | Shared | Inspect, install, update, reinstall or remove the separate Linux x64 core. Core updates are manual. |
 | `/ts logs` | Shared | Last 10 tunnel attempts (UTC, exit ID, host, outcome and duration). In memory only, cleared on logout or daemon exit. No request paths, headers, bodies or login links. |
@@ -66,6 +68,16 @@ Open another Pi process with the same extension and run `/ts on` to use the same
 
 Use the commands in interactive Pi or an RPC client that supports extension dialogs. Routing survives `/reload` and `/new` in the same process, not quitting Pi. The footer refreshes every five seconds. `TS: blocked` means check `/ts status`, login and the selected exit. `/ts status` also retries starting a missing daemon. Exit status is not an Internet connectivity probe.
 
+## Shared network settings
+
+`Route this Pi` affects only the current process. The following switches affect the embedded node, not system Tailscale. Confirmation interrupts shared tunnels. Settings survive restarts and reset on logout. If the controls are missing with an older runtime, install the updated runtime using `/ts core`.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `accept-dns` | On | Accept tailnet DNS policy. Off queries only the selected exit's DNS proxy. Without that proxy, hostname requests fail rather than use host DNS. |
+| `shields-up` | On | Block incoming connections to the embedded device. Off still enforces tailnet policy and does not start any services. |
+| `exit-node-allow-lan-access` | Off | With a ready exit, allow direct connections to private IP literals on this computer's LAN. Excludes hostnames, loopback, the computer's own IPs and approved subnets on the selected exit. Logged as `LAN direct`. |
+
 ## When only exit B can reach the model
 
 Run Pi on A and select B as the exit. B must also advertise an approved subnet covering the model IP. For example, `10.242.0.0/16` already covers `10.242.0.9`; no extra `/32` is needed. Check that your tailnet permits the Pi device on A to use the model port. Keep the hostname in the URL for TLS verification.
@@ -74,7 +86,7 @@ On A, check the core and selected exit's subnet count with `/ts status`. After `
 
 ## What gets routed
 
-- The extension temporarily wraps the Pi CLI's global `fetch` and `WebSocket`. It tunnels new connections over a user-private Unix socket using HTTP CONNECT. TLS stays end to end. The helper uses Tailscale DNS and dials pinned IPs only through the userspace network stack. Private IPs require an approved, active non-default subnet route on the selected exit. Another peer's route does not count. An unavailable exit, DNS error or failed tunnel never falls through to a direct connection.
+- The extension temporarily wraps the Pi CLI's global `fetch` and `WebSocket`. It tunnels new connections over a user-private Unix socket using HTTP CONNECT. TLS stays end to end. Except for the explicit LAN exception above, the helper dials pinned IPs only through the Tailscale userspace network stack. Private IPs require an approved, active non-default subnet route on the selected exit. Another peer's route does not count. An unavailable exit, DNS error or failed tunnel never falls through to a direct connection.
 - This includes other extensions using those globals, not just chat. While enabled, new requests use the tunnel even if `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` is configured. The embedded node accepts tailnet subnets while an exit is selected. More specific routes take precedence over the default exit. Loopback is always rejected inside the tunnel. A tailnet peer is reachable only when Tailscale has a route for it and the tailnet ACL permits the connection.
 - This is **not a system VPN or a sandbox**. It does not force shell commands, external MCP processes, custom network stacks, previously captured APIs, requests made before activation or the helper's control traffic through the tunnel. Don't rely on it to cover arbitrary code. Use only trusted exits and extensions.
 
