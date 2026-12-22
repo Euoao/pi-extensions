@@ -1,0 +1,28 @@
+{
+  "name": "@euoao/pi-tailnet",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Route Pi requests through a shared userspace Tailscale exit node.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Euoao/pi-extensions.git",
+    "directory": "packages/pi-tailnet"
+  },
+  "type": "module",
+  "os": ["linux"],
+  "cpu": ["x64"],
+  "engines": { "node": ">=22.19.0" },
+  "keywords": ["pi-package", "tailscale", "tailnet", "exit-node", "proxy"],
+  "files": ["index.ts", "src", "README.zh-CN.md", "CHANGELOG.md"],
+  "pi": { "extensions": ["./index.ts"] },
+  "scripts": {
+    "build": "node scripts/build-runtime.mjs",
+    "test": "npm run build && node --test test/*.test.mjs && cd helper && go test -count=1 ./..."
+  },
+  "devDependencies": { "undici": "8.12.4" },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}

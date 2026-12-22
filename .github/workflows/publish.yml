@@ -35,6 +35,8 @@ jobs:
           }
           appendFileSync(process.env.GITHUB_OUTPUT, `directory=${directory}\nname=${manifest.name}\n`);
           NODE
+      - uses: ./.github/actions/setup-pi-tailnet
+        if: steps.package.outputs.directory == 'pi-tailnet'
       - run: npm test -w "${{ steps.package.outputs.name }}"
       - run: cp LICENSE "packages/${{ steps.package.outputs.directory }}/LICENSE"
       - run: npm publish -w "${{ steps.package.outputs.name }}" --access public
