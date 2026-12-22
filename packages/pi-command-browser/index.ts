@@ -58,38 +58,40 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 	function commandCount(commands: SlashCommandInfo[]) {
 		return expanded ? commands.filter(c => !("argumentLabel" in c)).length : commands.length;
 	}
-	function sections(theme?: Theme, details = false) {
-		if (!groups.length) return [all.length ? "No matches. Press Esc to clear search." : "No matching extension commands. Run /commands to see all."];
+	type Row = { text: string; plugin?: string; command?: SlashCommandInfo };
+	function sections(theme?: Theme, details = false): Row[] {
+		if (!groups.length) return [{ text: all.length ? "No matches. Press Esc to clear search." : "No matching extension commands. Run /commands to see all." }];
 		return groups.flatMap(([plugin, commands]) => {
 			const title = `${plugin} (${commandCount(commands)})`;
 			const lines = commands.map(cmd => {
 				const label = "argumentLabel" in cmd ? `    ${cmd.argumentLabel}` :
 					(cmd === expanded?.command ? "▾ " : "") + (theme?.bold(`/${cmd.name}`) ?? `/${cmd.name}`);
 				const help = translated ? translations.get(cmd) ?? cmd.description : cmd.description;
-				return `  ${label}${help ? `  ${help}` : ""}`;
+				return { command: cmd, text: `  ${label}${help ? `  ${help}` : ""}` };
 			});
-			if (details) return lines;
-			return [[theme?.fg("accent", title) ?? title, ...lines].join("\n")];
+			return details ? lines : [{ plugin, text: theme?.fg("accent", title) ?? title }, ...lines];
 		});
 	}
-	if (ctx.mode !== "tui") return ctx.ui.notify(sections().join("\n\n"), "info");
+	if (ctx.mode !== "tui") return ctx.ui.notify(sections().map((row, i) => (i && row.plugin ? "\n" : "") + row.text).join("\n"), "info");
 
 	const { Input, matchesKey, ScrollView, Text, truncateToWidth, visibleWidth } = await import("@earendil-works/pi-tui");
 	const input = await ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
 		let scope = all;
 		let selected = 0;
-		let parent: { query: string; selected: number; top: number; translated: boolean } | undefined;
+		let parent: { query: string; selected: number; top: number; translated: boolean; expanded?: Expansion } | undefined;
 		let restoreTop: number | undefined;
 		const starts: number[] = [];
-		function buildBlocks() { return sections(theme, !!parent).map(s => new Text(s, 1, 0)); }
+		function buildBlocks() {
+			return sections(theme, !!parent).map(row => ({ ...row, block: new Text(row.text, 1, 0) }));
+		}
 		let blocks = buildBlocks();
 		const view = new ScrollView({
 			invalidate() { blocks = buildBlocks(); },
 			render(width) {
 				const lines: string[] = [];
 				starts.length = 0;
-				for (const block of blocks) {
-					if (lines.length && !parent) lines.push("");
+				for (const { block, plugin } of blocks) {
+					if (lines.length && plugin) lines.push("");
 					starts.push(lines.length);
 					lines.push(...block.render(width));
 				}
@@ -109,13 +111,13 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 			lookup?.abort();
 			lookup = undefined;
 		}
-		function current() { return parent ? groups[0]?.[1][selected] : undefined; }
+		function current() { return blocks[selected]?.command; }
 		function refresh(focus?: SlashCommandInfo) {
 			groups = searchCommands(scope, search.getValue(), translations, expanded);
-			const index = focus && groups[0]?.[1].indexOf(focus);
+			view.invalidate();
+			const index = focus && blocks.findIndex(row => row.command === focus);
 			selected = Math.max(0, index ?? 0);
 			revealSelection = index !== undefined && index >= 0;
-			view.invalidate();
 			if (!revealSelection) view.scrollToStart();
 		}
 		async function expand() {
@@ -153,9 +155,10 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 		}
 		function switchPanel(index?: number) {
 			if (index !== undefined) {
-				const group = all.find(([name]) => name === groups[index]?.[0]);
+				const group = all.find(([name]) => name === blocks[index]?.plugin);
 				if (!group || parent) return;
-				parent = { query: search.getValue(), selected: index, top: view.scrollTop, translated };
+				parent = { query: search.getValue(), selected: index, top: view.scrollTop, translated, expanded };
+				expanded = undefined;
 				scope = [group];
 				search.setValue("");
 				refresh();
@@ -166,9 +169,9 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				translated = parent.translated;
 				const previous = parent;
 				parent = undefined;
-				expanded = undefined;
+				expanded = previous.expanded;
 				refresh();
-				selected = Math.min(previous.selected, Math.max(0, groups.length - 1));
+				selected = Math.min(previous.selected, blocks.length - 1);
 				restoreTop = previous.top;
 			}
 			cancelLookup();
@@ -179,7 +182,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 			tui.requestRender();
 		}
 		function move(delta: number) {
-			const count = parent ? groups[0]?.[1].length ?? 0 : groups.length;
+			const count = blocks.length;
 			if (editing || count < 2) return scroll(delta);
 			cancelLookup();
 			status = "";
@@ -246,10 +249,10 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				else if (matchesKey(data, "j")) move(1);
 				else if (matchesKey(data, "k")) move(-1);
 				else if (matchesKey(data, "q")) return switchPanel();
-				else if (parent && (matchesKey(data, "right") || matchesKey(data, "l"))) void expand();
-				else if (parent && (matchesKey(data, "left") || matchesKey(data, "h"))) collapse();
+				else if (matchesKey(data, "right") || matchesKey(data, "l")) void expand();
+				else if (matchesKey(data, "left") || matchesKey(data, "h")) collapse();
 				else if (keys.matches(data, "tui.select.confirm")) {
-					if (!parent) return switchPanel(selected);
+					if (blocks[selected]?.plugin) return switchPanel(selected);
 					const cmd = current();
 					if (cmd) return done(`/${cmd.name}`);
 				} else if (matchesKey(data, "t")) void toggleTranslation();
@@ -269,7 +272,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				if (!parent && !editing && event.button === "left" && event.y < event.height - 2) {
 					const row = event.y - (search.getValue() ? 2 : 1);
 					const index = starts.indexOf(view.scrollTop + row);
-					if (row >= 0 && groups[index]) {
+					if (row >= 0 && blocks[index]?.plugin) {
 						if (event.type === "click") switchPanel(index);
 						return { handled: true };
 					}
@@ -309,9 +312,8 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				const stats = inner >= 48 ? ` · ${groups.length} plugins · ${count} commands` : "";
 				const heading = parent ? `${scope[0][0]} (${count})` : `Plugin commands${stats}`;
 				const title = truncateToWidth(` ${heading}${progress} `, inner);
-				let actions = parent ? " ↑↓ j/k Select  ←→ h/l Fold/Expand  Enter Fill  q Back  / Search" : " q Close  / Search  ↑↓ j/k  Enter Details";
-				if (parent && inner < 64) actions = " ↑↓ j/k  ←→ h/l  Enter Fill  q Back  / Search";
-				if (!parent && inner < 40) actions = " q Close  / Search  ↑↓ j/k Enter";
+				const nav = inner < 68 ? " ↑↓ j/k  ←→ h/l" : " ↑↓ j/k Select  ←→ h/l Fold/Expand";
+				let actions = `${nav}  Enter ${current() ? "Fill" : "Details"}  q ${parent ? "Back" : "Close"}  / Search`;
 				if (editing) actions = " Enter Keep  Esc Clear";
 				if (pending) actions = " Translating…  " + actions.trimStart();
 				else if (lookup) actions = " Loading…  " + actions.trimStart();

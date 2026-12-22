@@ -34,7 +34,7 @@ In an existing Pi session, run `/reload`, then `/commands`.
 
 ### Browse subcommands
 
-For example, open the details for `pi-context-view`, select `/context`, and press `→` to see `usage`, `injections`, `config`, and their descriptions. Press `↓` to select `usage`, then `Enter` to close the overlay and put `/context usage` in the editor **without running it**.
+In the overview or plugin details, use `j` / `k` to select a command such as `/context`, and press `→` to see `usage`, `injections`, `config`, and their descriptions. Press `↓` to select `usage`, then `Enter` to close the overlay and put `/context usage` in the editor **without running it**.
 
 Only `→` or `l` asks Pi for the suggestions you would see after typing `/<command> ` with a trailing space. One command expands at a time. Search includes its suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
 
@@ -42,10 +42,10 @@ Only `→` or `l` asks Pi for the suggestions you would see after typing `/<comm
 
 | Key | Overview | Plugin details |
 | --- | --- | --- |
-| `j` / `k` or `↓` / `↑` | Select next / previous plugin | Select a command or suggestion |
-| `←` / `h` | — | Collapse suggestions or cancel lookup |
-| `→` / `l` | — | Expand suggestions |
-| `Enter` | Open the selected plugin | Fill the editor with the selected command |
+| `j` / `k` or `↓` / `↑` | Select a plugin heading, command or suggestion | Select a command or suggestion |
+| `←` / `h` | Collapse suggestions or cancel lookup | Collapse suggestions or cancel lookup |
+| `→` / `l` | Expand suggestions inline | Expand suggestions |
+| `Enter` | Open details on a heading; otherwise fill the editor | Fill the editor with the selected command |
 | `PgUp` / `PgDn` | Page through results | Page through commands |
 | `/` | Search the listed plugins | Search this plugin |
 | `q` | Close the overlay | Return to the overview |
@@ -64,7 +64,7 @@ Translation is **off by default**. Browsing and searching never require a model 
 
 **To translate just one plugin, open its details first.** Searching inside the overlay only filters what you see. In the overview, translation covers every plugin included by the initial `/commands [filter]` command.
 
-The selected model receives descriptions, not your conversation, search terms, or plugin paths. Expanding a command never triggers translation. When you turn on translation or press `r` in plugin details, descriptions of expanded suggestions are included. These may contain dynamic data; their translations are kept in memory only. Provider charges may apply. If a request fails, existing cached translations are preserved.
+The selected model receives descriptions, not your conversation, search terms, or plugin paths. Expanding a command never triggers translation. When you turn on translation or press `r` in either view, descriptions of expanded suggestions are included. These may contain dynamic data; their translations are kept in memory only. Provider charges may apply. If a request fails, existing cached translations are preserved.
 
 | File under `~/.pi/agent/pi-command-browser/` | Contents |
 | --- | --- |

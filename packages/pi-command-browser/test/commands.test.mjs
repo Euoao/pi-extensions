@@ -291,6 +291,15 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 			key("l");
 			await tick();
 			assert.match(key("j"), /› +Stats/);
+			assert.match(key("q"), /Plugin commands/);
+			assert.match(key("j"), /› +\/fast:1/);
+			key("l");
+			await tick();
+			assert.match(render(), /Stats  Show statistics/);
+			assert.doesNotMatch(key("h"), /Stats/);
+			key("l");
+			await tick();
+			assert.match(key("j"), /› +Stats/);
 			key("\r");
 			panel.dispose();
 			return result;
