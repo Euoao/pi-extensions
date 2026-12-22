@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,10 +66,6 @@ function spawnPi(home, pkg) {
 	};
 }
 
-async function digest(path) {
-	return createHash("sha256").update(await readFile(path)).digest("hex");
-}
-
 function runPi(home, args, input = "") {
 	return spawnSync(pi, ["--agent-dir", join(home, "agent"), ...args], {
 		cwd: home, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH }, input, timeout: 15_000,
@@ -103,7 +98,7 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 		await rm(home, { recursive: true, force: true });
 	});
 	const pkg = await packageCopy(home);
-	const v1 = join(home, "core-v1.tar.gz");
+	const v1 = join(home, "core v1.tar.gz");
 	const v2 = join(home, "core-v2.tar.gz");
 	await cp(artifact, v1);
 	const stage = join(home, "stage");
@@ -122,17 +117,16 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 	const tar = spawnSync("tar", ["--format=ustar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0", "-czf", v2, "-C", stage, "manifest.json", "bin", "node_modules"]);
 	assert.equal(tar.status, 0, tar.stderr);
 	first = spawnPi(home, pkg);
-	assert.ok((await first.prompt(`/ts core install ${v1} ${await digest(v1)}`)).includes(`Core v${initialVersion} installed`));
+	assert.ok((await first.prompt(`/ts core install ${v1}`)).includes(`Core v${initialVersion} installed`));
 	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} · Tailscale ${manifest.tailscale}`));
-	assert.match(await first.prompt(`/ts core install ${v1} ${"0".repeat(64)}`), /SHA-256 mismatch/);
 	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} ·`));
 	second = spawnPi(home, pkg);
 	await second.prompt("/ts status");
 	await first.prompt("/ts status");
-	assert.match(await first.prompt(`/ts core install ${v2} ${await digest(v2)}`), /core busy/);
+	assert.match(await first.prompt(`/ts core install ${v2}`), /core busy/);
 	await second.close();
 	second = undefined;
-	assert.match(await first.prompt(`/ts core install ${v2} ${await digest(v2)}`), /Core v0\.2\.0 installed/);
+	assert.match(await first.prompt(`/ts core install ${v2}`), /Core v0\.2\.0 installed/);
 	assert.match(await first.prompt("/ts core status"), /v0\.2\.0/);
 	const bad = join(stage, "bin/pi-tailscale");
 	const badManifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -143,7 +137,7 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 	const badArchive = join(home, "core-bad.tar.gz");
 	const badTar = spawnSync("tar", ["--format=ustar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0", "-czf", badArchive, "-C", stage, "manifest.json", "bin", "node_modules"]);
 	assert.equal(badTar.status, 0, badTar.stderr);
-	assert.match(await first.prompt(`/ts core install ${badArchive} ${await digest(badArchive)}`), /Tailscale daemon did not start/);
+	assert.match(await first.prompt(`/ts core install ${badArchive}`), /Tailscale daemon did not start/);
 	assert.match(await first.prompt("/ts core status"), /v0\.2\.0/);
 	assert.match(await first.prompt("/ts core remove"), /Core removed/);
 	assert.ok(!existsSync(join(pkg, ".runtime/current")));

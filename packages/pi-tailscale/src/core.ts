@@ -31,7 +31,7 @@ export async function manageCore(ctx: ExtensionCommandContext, daemon: Daemon, a
 		if (!choice) return;
 		action = choice === "Check for updates" ? "check" : choice === "Update core" ? "update" : choice === "Uninstall core" ? "remove" : "install";
 	}
-	const local = /^install (.+) ([a-fA-F0-9]{64})$/.exec(action);
+	const local = /^install (.+)$/.exec(action);
 	if (!Object.hasOwn(coreActions, action) && !local) throw new Error(`Usage: /ts core ${Object.keys(coreActions).join(" | ")}`);
 	if (action !== "check" && (enabled || !ctx.isIdle())) throw new Error("Finish the current request and use /ts off before changing the core");
 	let source: Source | undefined;
@@ -39,9 +39,9 @@ export async function manageCore(ctx: ExtensionCommandContext, daemon: Daemon, a
 	if (action === "remove") {
 		message = "Remove the shared runtime? Device keys and the saved exit will be kept. Use /ts logout first to revoke the login.";
 	} else if (local) {
-		if (!isAbsolute(local[1])) throw new Error("Provide an absolute archive path and its SHA-256");
-		source = { path: local[1], sha256: local[2].toLowerCase() };
-		message = `Install and run this local archive? Only proceed if you trust its source.\n${source.path}\nSHA-256: ${source.sha256}`;
+		if (!isAbsolute(local[1])) throw new Error("Provide an absolute archive path");
+		source = { path: local[1] };
+		message = `Install and run this local archive? Only proceed if you trust its source.\n${source.path}`;
 	} else {
 		const release = await latest();
 		if (action === "check" || (action === "update" && core && !newer(release.version, core.version))) {

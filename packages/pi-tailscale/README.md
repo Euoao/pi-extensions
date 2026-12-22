@@ -10,14 +10,13 @@ Installing this Pi package does **not** install or start its network core. Open 
 
 **Verify without publishing.** Push plugin or runtime CI changes to `feat/pi-tailscale` or `main`. In [Actions](https://github.com/Euoao/pi-extensions/actions), open **Tailscale runtime** for that commit. Expect `verify` to pass and `release` to be skipped. Once the workflow is on the default branch, **Run workflow** also runs verification only. Neither path publishes to GitHub Releases or npm.
 
-Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it and run this in the directory containing the `.tar.gz` and `.sha256` files:
+Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it, then install the archive by absolute path in Pi:
 
-```sh
-archive=pi-tailscale-runtime-linux-amd64.tar.gz
-sha256sum -c "$archive.sha256" && printf '/ts core install %s %s\n' "$PWD/$archive" "$(cut -d' ' -f1 "$archive.sha256")"
+```text
+/ts core install /absolute/path/to/pi-tailscale-runtime-linux-amd64.tar.gz
 ```
 
-Compare the SHA-256 with the run summary. Paste the printed command into Pi, confirm, then run `/ts core status`. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
+Confirm the prompt, then run `/ts core status`. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
 
 Alternatively, build from the repository root:
 
@@ -25,10 +24,10 @@ Alternatively, build from the repository root:
 npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
 npm run build -w @euoao/pi-tailscale
 archive="$PWD/packages/pi-tailscale/dist/pi-tailscale-runtime-linux-amd64.tar.gz"
-printf '/ts core install %s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
+printf '/ts core install %s\n' "$archive"
 ```
 
-Local archive installation prompts before running the executable. Published archives are pinned to the GitHub Release asset's SHA-256 digest. `/ts core update` refuses a downgrade. Updating or removing a running core requires routing off, no other connected Pi clients and no active tunnels; the core is health-checked before switching. If it fails to start, the old core is restored.
+Local archive installation prompts before running its executable; proceed only if you trust its source. Published archives are pinned to the GitHub Release asset's SHA-256 digest. `/ts core update` refuses a downgrade. Updating or removing a running core requires routing off, no other connected Pi clients and no active tunnels; the core is health-checked before switching. If it fails to start, the old core is restored.
 
 ## Try it locally
 

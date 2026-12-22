@@ -10,14 +10,13 @@
 
 **不发布也能验证。** 推送插件或内核 CI 相关改动到 `feat/pi-tailscale` 或 `main`，在 [Actions](https://github.com/Euoao/pi-extensions/actions) 打开对应提交的 **Tailscale runtime**。`verify` 成功且 `release` 跳过是预期结果。工作流进入默认分支后，也可用 **Run workflow** 手动验证。两种方式都不会发布 Release 或 npm 包。
 
-从该次运行的 **Artifacts** 下载 `pi-tailscale-runtime-linux-amd64`（保留 7 天），解压 ZIP，在含 `.tar.gz` 和 `.sha256` 的目录执行：
+从该次运行的 **Artifacts** 下载 `pi-tailscale-runtime-linux-amd64`（保留 7 天），解压 ZIP，然后在 Pi 中用归档的绝对路径安装：
 
-```sh
-archive=pi-tailscale-runtime-linux-amd64.tar.gz
-sha256sum -c "$archive.sha256" && printf '/ts core install %s %s\n' "$PWD/$archive" "$(cut -d' ' -f1 "$archive.sha256")"
+```text
+/ts core install /absolute/path/to/pi-tailscale-runtime-linux-amd64.tar.gz
 ```
 
-核对 SHA-256 与该次运行摘要一致后，把打印出的整行命令粘贴到 Pi，确认后运行 `/ts core status`。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
+确认提示后运行 `/ts core status`。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
 
 也可以在仓库根目录自行构建：
 
@@ -25,10 +24,10 @@ sha256sum -c "$archive.sha256" && printf '/ts core install %s %s\n' "$PWD/$archi
 npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
 npm run build -w @euoao/pi-tailscale
 archive="$PWD/packages/pi-tailscale/dist/pi-tailscale-runtime-linux-amd64.tar.gz"
-printf '/ts core install %s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
+printf '/ts core install %s\n' "$archive"
 ```
 
-本地归档在运行前会要求确认。正式发布的归档会按 GitHub Release 提供的 SHA-256 校验。`/ts core update` 不允许降级。更新或卸载正在运行的内核前，必须关闭代理、其他 Pi 客户端及活动隧道。新内核会先做启动检查；失败时恢复旧版本。
+本地归档在运行前会要求确认；仅安装你信任来源的文件。正式发布的归档会按 GitHub Release 提供的 SHA-256 校验。`/ts core update` 不允许降级。更新或卸载正在运行的内核前，必须关闭代理、其他 Pi 客户端及活动隧道。新内核会先做启动检查；失败时恢复旧版本。
 
 ## 本地试用
 

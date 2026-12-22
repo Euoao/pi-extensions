@@ -18,7 +18,7 @@ const maxBytes = 32 * 1024 * 1024;
 export const protocol = 1;
 const semver = /^\d+\.\d+\.\d+$/;
 export type Release = { version: string; sha256: string };
-export type Source = Release | { path: string; sha256: string };
+export type Source = Release | { path: string };
 
 function activeName() {
 	if (!existsSync(current)) return;
@@ -89,7 +89,8 @@ async function unpack(source: Source, dir: string) {
 	}
 	const bytes = "path" in source ? await readFile(source.path) :
 		await download(`https://github.com/${repo}/releases/download/pi-tailscale-runtime-v${source.version}/${artifact}`, maxBytes);
-	if (bytes.length > maxBytes || createHash("sha256").update(bytes).digest("hex") !== source.sha256) throw new Error("Runtime SHA-256 mismatch");
+	if (bytes.length > maxBytes) throw new Error("Runtime archive exceeds size limit");
+	if (!("path" in source) && createHash("sha256").update(bytes).digest("hex") !== source.sha256) throw new Error("Runtime SHA-256 mismatch");
 	const archive = join(dir, "runtime.tgz");
 	await writeFile(archive, bytes, { flag: "wx" });
 	const options = { cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LC_ALL: "C" } };
