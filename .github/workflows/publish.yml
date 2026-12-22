@@ -35,9 +35,8 @@ jobs:
           }
           appendFileSync(process.env.GITHUB_OUTPUT, `directory=${directory}\nname=${manifest.name}\n`);
           NODE
-      - name: Install Tailscale extension dependencies
+      - uses: ./.github/actions/setup-pi-tailscale
         if: steps.package.outputs.directory == 'pi-tailscale'
-        run: npm install -w "${{ steps.package.outputs.name }}" --legacy-peer-deps --ignore-scripts --no-package-lock
       - run: npm test -w "${{ steps.package.outputs.name }}"
       - run: cp LICENSE "packages/${{ steps.package.outputs.directory }}/LICENSE"
       - run: npm publish -w "${{ steps.package.outputs.name }}" --access public

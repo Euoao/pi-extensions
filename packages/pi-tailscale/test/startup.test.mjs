@@ -9,6 +9,12 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const pi = process.env.PI ?? "pi";
+const probe = spawnSync(pi, ["--version"], { timeout: 15_000, encoding: "utf8" });
+const missing = probe.error?.code === "ENOENT";
+if (!missing || process.env.CI) {
+	assert.equal(probe.status, 0, `Pi CLI is required: ${probe.error ?? probe.stderr}`);
+}
+const rpcTest = (name, fn) => test(name, { skip: missing && "requires Pi CLI" }, fn);
 
 async function packageCopy(home) {
 	const pkg = join(home, "pkg");
@@ -19,34 +25,30 @@ async function packageCopy(home) {
 
 function spawnPi(home, pkg) {
 	const agent = join(home, "agent");
-	const proc = spawn(pi, ["--agent-dir", agent, "--offline", "--no-session", "--mode", "rpc", "-nt", "-ns", "-np", "-nc", "--no-themes", "-e", pkg], {
-		cwd: home, env: { HOME: home, PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe"],
-	});
-	let buffer = "";
-	const lines = [];
-	const waiting = [];
-	proc.stdout.setEncoding("utf8").on("data", data => {
-		buffer += data;
-		for (;;) {
-			const i = buffer.indexOf("\n");
-			if (i < 0) break;
-			const next = waiting.shift();
-			const line = buffer.slice(0, i);
-			buffer = buffer.slice(i + 1);
-			if (next) next(JSON.parse(line));
-			else lines.push(JSON.parse(line));
-		}
+	const proc = spawn(pi, ["--agent-dir", agent, "--offline", "--no-session", "--mode", "rpc", "-nt", "-ns", "-np", "-nc", "--no-themes", ...(pkg ? ["-e", pkg] : [])], {
+		cwd: home, env: { HOME: home, PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe"], timeout: 90_000,
 	});
 	let stderr = "";
 	proc.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
-	const event = () => lines.length ? Promise.resolve(lines.shift()) : new Promise(resolve => waiting.push(resolve));
+	async function* events() {
+		let buffer = "";
+		for await (const chunk of proc.stdout.setEncoding("utf8")) {
+			buffer += chunk;
+			while (buffer.includes("\n")) {
+				const i = buffer.indexOf("\n");
+				yield JSON.parse(buffer.slice(0, i));
+				buffer = buffer.slice(i + 1);
+			}
+		}
+	}
+	const stream = events();
 	return {
-		proc,
 		async prompt(message, confirmed = true) {
 			proc.stdin.write(JSON.stringify({ type: "prompt", message }) + "\n");
 			const notices = [];
 			for (;;) {
-				const e = await event();
+				const { value: e } = await stream.next();
+				assert.ok(e, `Pi closed during ${message}: ${stderr}`);
 				assert.notEqual(e.type, "extension_error", e.error);
 				if (e.method === "confirm") proc.stdin.write(JSON.stringify({ type: "extension_ui_response", id: e.id, confirmed }) + "\n");
 				if (e.method === "notify") notices.push(e.message);
@@ -57,7 +59,7 @@ function spawnPi(home, pkg) {
 			}
 		},
 		async close() {
-			if (proc.exitCode !== null) return;
+			if (proc.exitCode !== null || proc.signalCode !== null) return;
 			const done = new Promise(resolve => proc.once("exit", resolve));
 			proc.stdin.end();
 			await done;
@@ -75,14 +77,13 @@ function runPi(home, args, input = "") {
 	});
 }
 
-test("a bare local install starts Pi without undici, a helper or a daemon", async t => {
+rpcTest("a bare local install starts Pi without undici, a helper or a daemon", async t => {
 	const home = await mkdtemp(join(tmpdir(), "pi-bare-"));
 	t.after(() => rm(home, { recursive: true, force: true }));
 	const pkg = await packageCopy(home);
 	const install = runPi(home, ["install", pkg]);
-	if (install.error?.code === "ENOENT") return t.skip("requires Pi CLI");
 	assert.equal(install.status, 0, install.stderr);
-	const client = spawnPi(home, pkg);
+	const client = spawnPi(home);
 	try {
 		assert.match(await client.prompt("/ts core status"), /Not installed/);
 		assert.ok(!existsSync(join(home, "agent/pi-tailscale/daemon.sock")));
@@ -91,13 +92,17 @@ test("a bare local install starts Pi without undici, a helper or a daemon", asyn
 	}
 });
 
-test("install, update, refuse a busy daemon, and remove a local core from Pi RPC", async t => {
+rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi RPC", async t => {
 	const packageDir = fileURLToPath(new URL("..", import.meta.url));
 	const artifact = join(packageDir, "dist/pi-tailscale-runtime-linux-amd64.tar.gz");
-	if (!existsSync(artifact)) return t.skip("npm test builds the runtime first");
+	assert.ok(existsSync(artifact), "Build the runtime first with npm run build");
 	const home = await mkdtemp(join(tmpdir(), "pi-core-"));
+	let first, second;
+	t.after(async () => {
+		await Promise.all([first?.close(), second?.close()]);
+		await rm(home, { recursive: true, force: true });
+	});
 	const pkg = await packageCopy(home);
-	const agent = join(home, "agent");
 	const v1 = join(home, "core-v1.tar.gz");
 	const v2 = join(home, "core-v2.tar.gz");
 	await cp(artifact, v1);
@@ -111,16 +116,11 @@ test("install, update, refuse a busy daemon, and remove a local core from Pi RPC
 	manifest.version = "0.2.0";
 	await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 	const build = spawnSync("go", ["build", "-trimpath", "-ldflags=-s -w -X main.coreVersion=0.2.0", "-o", join(stage, "bin/pi-tailscale"), "."], {
-		cwd: join(packageDir, "helper"), encoding: "utf8", timeout: 60_000,
+		cwd: join(packageDir, "helper"), env: { ...process.env, CGO_ENABLED: "0" }, encoding: "utf8", timeout: 120_000,
 	});
 	assert.equal(build.status, 0, build.stderr);
 	const tar = spawnSync("tar", ["--format=ustar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0", "-czf", v2, "-C", stage, "manifest.json", "bin", "node_modules"]);
 	assert.equal(tar.status, 0, tar.stderr);
-	let first, second;
-	t.after(async () => {
-		await Promise.all([first?.close(), second?.close()]);
-		await rm(home, { recursive: true, force: true });
-	});
 	first = spawnPi(home, pkg);
 	assert.ok((await first.prompt(`/ts core install ${v1} ${await digest(v1)}`)).includes(`Core v${initialVersion} installed`));
 	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} · Tailscale ${manifest.tailscale}`));

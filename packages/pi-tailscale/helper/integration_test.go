@@ -150,6 +150,9 @@ func init() {
 
 func TestPiExit(t *testing.T) {
 	if _, err := exec.LookPath("pi"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("Pi CLI is required in CI:", err)
+		}
 		t.Skip("requires Pi CLI")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)

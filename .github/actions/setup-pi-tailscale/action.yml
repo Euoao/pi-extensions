@@ -1,0 +1,19 @@
+name: Set up pi-tailscale tests
+description: Install the Go toolchain, workspace dev dependencies and an isolated Pi CLI.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version-file: packages/pi-tailscale/helper/go.mod
+        cache-dependency-path: packages/pi-tailscale/helper/go.sum
+    - name: Install test dependencies
+      shell: bash
+      env:
+        PI_VERSION: '1.10.0'
+      run: |
+        npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --ignore-scripts --no-package-lock --no-audit --no-fund
+        cli="$RUNNER_TEMP/pi-cli"
+        npm install --prefix "$cli" --no-save --ignore-scripts --no-package-lock --no-audit --no-fund "@earendil-works/pi-coding-agent@$PI_VERSION"
+        test "$("$cli/node_modules/.bin/pi" --version)" = "$PI_VERSION"
+        echo "$cli/node_modules/.bin" >> "$GITHUB_PATH"

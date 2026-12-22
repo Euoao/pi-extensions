@@ -8,15 +8,24 @@
 
 安装 Pi 插件**不会**安装或启动联网内核。在 Pi 中打开 `/ts` 选择**安装内核**，或直接运行 `/ts core install`。菜单也可检查、更新、重装和卸载内核；不会在 Pi 启动时自动更新。
 
-首次 GitHub Runtime Release 尚未发布前，可以本地构建并测试：
+**不发布也能验证。** 推送插件或内核 CI 相关改动到 `feat/pi-tailscale` 或 `main`，在 [Actions](https://github.com/Euoao/pi-extensions/actions) 打开对应提交的 **Tailscale runtime**。`verify` 成功且 `release` 跳过是预期结果。工作流进入默认分支后，也可用 **Run workflow** 手动验证。两种方式都不会发布 Release 或 npm 包。
+
+从该次运行的 **Artifacts** 下载 `pi-tailscale-runtime-linux-amd64`（保留 7 天），解压 ZIP，在含 `.tar.gz` 和 `.sha256` 的目录执行：
+
+```sh
+archive=pi-tailscale-runtime-linux-amd64.tar.gz
+sha256sum -c "$archive.sha256" && printf '/ts core install %s %s\n' "$PWD/$archive" "$(cut -d' ' -f1 "$archive.sha256")"
+```
+
+核对 SHA-256 与该次运行摘要一致后，把打印出的整行命令粘贴到 Pi，确认后运行 `/ts core status`。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
+
+也可以在仓库根目录自行构建：
 
 ```sh
 npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
 npm run build -w @euoao/pi-tailscale
 archive="$PWD/packages/pi-tailscale/dist/pi-tailscale-runtime-linux-amd64.tar.gz"
-pi install "$PWD/packages/pi-tailscale"
-# 在 Pi 中执行 /ts core install，并提供以下两个参数：
-printf '%s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
+printf '/ts core install %s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
 ```
 
 本地归档在运行前会要求确认。正式发布的归档会按 GitHub Release 提供的 SHA-256 校验。`/ts core update` 不允许降级。更新或卸载正在运行的内核前，必须关闭代理、其他 Pi 客户端及活动隧道。新内核会先做启动检查；失败时恢复旧版本。
@@ -28,12 +37,10 @@ printf '%s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
 在仓库根目录执行：
 
 ```sh
-npm install -w @euoao/pi-tailscale --legacy-peer-deps --no-package-lock
-npm run build -w @euoao/pi-tailscale
 pi -e "$PWD/packages/pi-tailscale"
 ```
 
-若要长期使用，把最后一条换成 `pi install "$PWD/packages/pi-tailscale"`，保留本地仓库，已打开的 Pi 执行 `/reload`。
+长期使用可改用 `pi install "$PWD/packages/pi-tailscale"` 并保留本地仓库，已打开的 Pi 执行 `/reload`。先按上文安装内核，再依次执行：
 
 1. `/ts login`：用浏览器打开显示的链接，完成登录后回到 Pi 确认。若显示 `NeedsMachineAuth`，请管理员批准对应的 `pi-<hostname>` 设备。
 2. `/ts exit`：选择在线出口，确认切换。
@@ -87,4 +94,6 @@ npm test -w @euoao/pi-tailscale
 npm pack -w @euoao/pi-tailscale --dry-run
 ```
 
-测试会构建独立内核，并通过真实 Pi RPC 测试安装、更新、活动客户端拒绝和卸载。`TestPiExit` 使用本地控制服务、DERP/STUN 和模拟 HTTPS 模型；如果 `PATH` 中找不到 `pi`，则跳过该测试。使用 `pi-tailscale-runtime-v<version>` Git tag 可构建并发布 Runtime；本地开发时不要打 tag 或发布。
+测试会构建独立内核，通过真实 Pi RPC 验证安装、更新、忙碌时拒绝切换、回滚和卸载。`TestPiExit` 使用本地控制服务、DERP/STUN 和模拟 HTTPS 模型。本地未安装 Pi 时跳过依赖 CLI 的用例；CI 必须安装并通过这些用例。
+
+仅推送与 `runtime-version` 一致的 `pi-tailscale-runtime-v<版本>` 标签才会在验证通过后发布正式内核。即使未标为 GitHub Latest，正式内核也会参与在线更新。`pi-tailscale@<版本>` 则触发 npm 发布；验证时不要推送这两类标签。

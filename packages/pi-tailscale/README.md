@@ -8,15 +8,24 @@ Route Pi's supported HTTP requests through a Tailscale exit node without changin
 
 Installing this Pi package does **not** install or start its network core. Open `/ts` and select **Install core**, or run `/ts core install`. The panel can also check, update, reinstall and remove the core. Runtime updates are explicit—never performed at Pi startup.
 
-Before the first runtime release is published on GitHub, a local build can be tested without publishing:
+**Verify without publishing.** Push plugin or runtime CI changes to `feat/pi-tailscale` or `main`. In [Actions](https://github.com/Euoao/pi-extensions/actions), open **Tailscale runtime** for that commit. Expect `verify` to pass and `release` to be skipped. Once the workflow is on the default branch, **Run workflow** also runs verification only. Neither path publishes to GitHub Releases or npm.
+
+Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it and run this in the directory containing the `.tar.gz` and `.sha256` files:
+
+```sh
+archive=pi-tailscale-runtime-linux-amd64.tar.gz
+sha256sum -c "$archive.sha256" && printf '/ts core install %s %s\n' "$PWD/$archive" "$(cut -d' ' -f1 "$archive.sha256")"
+```
+
+Compare the SHA-256 with the run summary. Paste the printed command into Pi, confirm, then run `/ts core status`. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
+
+Alternatively, build from the repository root:
 
 ```sh
 npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
 npm run build -w @euoao/pi-tailscale
 archive="$PWD/packages/pi-tailscale/dist/pi-tailscale-runtime-linux-amd64.tar.gz"
-pi install "$PWD/packages/pi-tailscale"
-# In Pi, run /ts core install with these two arguments:
-printf '%s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
+printf '/ts core install %s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
 ```
 
 Local archive installation prompts before running the executable. Published archives are pinned to the GitHub Release asset's SHA-256 digest. `/ts core update` refuses a downgrade. Updating or removing a running core requires routing off, no other connected Pi clients and no active tunnels; the core is health-checked before switching. If it fails to start, the old core is restored.
@@ -28,12 +37,10 @@ Linux x86-64 only. Tested with Pi 1.10.0 and Node.js 24. Building from source re
 From the repository root:
 
 ```sh
-npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
-npm run build -w @euoao/pi-tailscale
 pi -e "$PWD/packages/pi-tailscale"
 ```
 
-For a persistent local install use `pi install "$PWD/packages/pi-tailscale"` instead of `pi -e ...`. Keep the checkout in place. Use `/reload` in an existing session.
+For a persistent local install use `pi install "$PWD/packages/pi-tailscale"` instead of `pi -e ...`. Keep the checkout in place. Use `/reload` in an existing session. Install the core as described above before signing in.
 
 1. `/ts login` — open the displayed link in a browser. Complete sign-in, then confirm in Pi. If you see `NeedsMachineAuth`, ask your admin to approve the corresponding `pi-<hostname>` device.
 2. `/ts exit` — choose an online exit and confirm the shared change.
@@ -87,4 +94,6 @@ npm test -w @euoao/pi-tailscale
 npm pack -w @euoao/pi-tailscale --dry-run
 ```
 
-Tests build a standalone runtime and test installation, upgrades, active-client refusal and removal through real Pi RPC processes. `TestPiExit` uses local control, DERP/STUN and mock HTTPS models and skips if `pi` is not on `PATH`. A runtime Release can be built and published with the `pi-tailscale-runtime-v<version>` Git tag; do not tag/publish from local development.
+Tests build a standalone runtime and cover installation, upgrades, busy-client refusal, rollback and removal through real Pi RPC processes. `TestPiExit` uses local control, DERP/STUN and mock HTTPS models. CLI-dependent tests skip locally without Pi but are required in CI.
+
+Only pushing a `pi-tailscale-runtime-v<version>` tag matching `runtime-version` publishes the verified core. Even without GitHub's Latest badge, a stable release is eligible for online updates. `pi-tailscale@<version>` triggers npm publishing. Do not push either tag for verification.
