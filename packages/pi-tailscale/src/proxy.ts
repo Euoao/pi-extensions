@@ -1,12 +1,10 @@
-import { createRequire } from "node:module";
 import type { ProxyAgent } from "undici";
 
 // Pi can replace its global dispatcher on /reload or when changing idle timeouts.
 // Pin the dispatcher on each request instead of changing process.env or Pi settings.
-export function route(socket: string, idleMs?: number | "disabled") {
+export function route(socket: string, Agent: typeof ProxyAgent, idleMs?: number | "disabled") {
 	const timeout = idleMs === "disabled" ? 0 : idleMs;
-	const { ProxyAgent } = createRequire(import.meta.url)("undici") as typeof import("undici");
-	return intercept(new ProxyAgent({
+	return intercept(new Agent({
 		uri: "http://localhost:1", proxyTls: { socketPath: socket }, proxyTunnel: true,
 		allowH2: false, headersTimeout: timeout, bodyTimeout: timeout,
 	}));

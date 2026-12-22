@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { lstat, mkdir } from "node:fs/promises";
 import { Agent, request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 export type Exit = { id: string; name: string; online: boolean };
 export type Status = {
+	version?: string;
+	protocol?: number;
 	state: string;
 	ip: string;
 	exit: string;
@@ -18,8 +20,6 @@ export type Status = {
 	logs?: string[];
 	authURL?: string;
 };
-
-const binary = fileURLToPath(new URL("../bin/pi-tailscale", import.meta.url));
 
 function unavailable(error: unknown) {
 	const code = (error as NodeJS.ErrnoException).code;
@@ -51,13 +51,38 @@ export class Daemon {
 		}
 	}
 
-	async attach() {
+	async running() {
+		if (!existsSync(this.socket)) return;
 		await this.prepare();
 		try {
 			return await this.call("status");
 		} catch (error) {
 			if (!unavailable(error)) throw error;
 		}
+	}
+
+	async stop() {
+		if (!existsSync(this.socket)) return false;
+		await this.prepare();
+		try {
+			await this.call("stop");
+		} catch (error) {
+			if (["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+			if ((error as Error).message === "unknown command") throw new Error("Old helper: close all Pi clients for 60 seconds, then retry");
+			throw error;
+		}
+		this.agent.destroy();
+		for (let i = 0; i < 100; i++) {
+			if (!existsSync(this.socket)) return true;
+			await delay(100);
+		}
+		throw new Error("Timed out waiting for the shared core to stop");
+	}
+
+	async attach(binary: string) {
+		const running = await this.running();
+		if (running) return running;
+		await this.prepare();
 		this.abort.signal.throwIfAborted();
 		// Don't inherit model credentials, proxy settings or an unrelated TS_AUTHKEY.
 		const child = spawn(binary, [this.dir], {
@@ -67,7 +92,7 @@ export class Daemon {
 		try {
 			await once(child, "spawn");
 		} catch (error) {
-			throw new Error(`Cannot start ${binary}. For a source install run npm run build -w @euoao/pi-tailscale.`, { cause: error });
+			throw new Error("Cannot start Tailscale core. Reinstall with /ts core install.", { cause: error });
 		}
 		child.unref();
 		for (let attempt = 0; attempt < 50; attempt++) {
@@ -81,7 +106,7 @@ export class Daemon {
 		throw new Error("Tailscale daemon did not start. Check the helper binary and state directory.");
 	}
 
-	call(action: "status" | "logs" | "login" | "exit" | "exit/clear" | "logout", id?: string): Promise<Status> {
+	call(action: "status" | "stop" | "logs" | "login" | "exit" | "exit/clear" | "logout", id?: string): Promise<Status> {
 		const path = `/${action}${id ? `?id=${encodeURIComponent(id)}` : ""}`;
 		return new Promise((resolve, reject) => {
 			const req = request({

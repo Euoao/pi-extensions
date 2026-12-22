@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { install } from "undici";
+import { install, ProxyAgent } from "undici";
 import { Daemon } from "../src/daemon.ts";
 import { intercept, route } from "../src/proxy.ts";
 
@@ -34,7 +34,7 @@ test("control calls share one lease and release it on shutdown", async t => {
 	server.on("connection", () => count++);
 	server.listen(daemon.socket);
 	await once(server, "listening");
-	assert.equal((await daemon.attach()).path, "/status");
+	assert.equal((await daemon.attach("unused")).path, "/status");
 	assert.equal((await daemon.call("exit", "id&extra")).path, "/exit?id=id%26extra");
 	assert.equal(count, 1);
 	daemon.close();
@@ -53,7 +53,7 @@ test("per-process routing tunnels fetch and WebSocket, never changes proxy env a
 	});
 	server.listen(socket);
 	await once(server, "listening");
-	const restore = route(socket);
+	const restore = route(socket, ProxyAgent);
 	t.after(restore);
 	assert.equal(await (await fetch("http://model.invalid/chat")).text(), "OK");
 	const ws = new WebSocket("ws://ws.invalid");
@@ -84,7 +84,7 @@ test("a missing daemon never falls back to an otherwise reachable endpoint", asy
 	await once(server, "listening");
 	const url = `http://127.0.0.1:${server.address().port}/`;
 	assert.equal((await fetch(url)).status, 200);
-	const restore = route(daemon.socket);
+	const restore = route(daemon.socket, ProxyAgent);
 	t.after(restore);
 	await assert.rejects(fetch(url, { signal: AbortSignal.timeout(2_000) }), err => err.cause?.code === "ENOENT");
 });

@@ -217,7 +217,7 @@ func TestPiExit(t *testing.T) {
 	defer proxy.Close()
 	cert := filepath.Join(home, "cert.pem")
 	must.Do(os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: direct.Certificate().Raw}), 0600))
-	cmd := exec.CommandContext(ctx, "node", "../test/pi-rpc.mjs", home)
+	cmd := exec.CommandContext(ctx, "node", "../test/pi-rpc.mjs", home, coreVersion)
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HTTPS_PROXY=" + proxy.URL, "NODE_EXTRA_CA_CERTS=" + cert}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Pi integration: %v\n%s", err, out)

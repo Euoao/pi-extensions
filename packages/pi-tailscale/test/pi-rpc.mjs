@@ -2,13 +2,24 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { cp, mkdir, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 
 const home = process.argv[2];
 assert.ok(home && home === process.env.HOME && process.env.NODE_EXTRA_CA_CERTS === join(home, "cert.pem"), "Run via go test");
-const extension = fileURLToPath(new URL("../", import.meta.url));
+// Go already serves the test daemon. Give the two Pi processes a private runtime, never the developer's installation.
+const extension = join(home, "extension");
+for (const name of ["index.ts", "src", "package.json"]) {
+	await cp(new URL(`../${name}`, import.meta.url), join(extension, name), { recursive: true });
+}
+const dir = join(extension, ".runtime/core-test01");
+await mkdir(join(dir, "node_modules"), { recursive: true });
+await mkdir(join(dir, "bin"));
+await symlink(dirname(createRequire(import.meta.url).resolve("undici/package.json")), join(dir, "node_modules/undici"));
+await symlink("/bin/false", join(dir, "bin/pi-tailscale"));
+await writeFile(join(dir, "manifest.json"), JSON.stringify({ version: process.argv[3], protocol: 1, tailscale: "v1.106.4", undici: "8.12.4", platform: "linux", arch: "x64" }));
+await writeFile(join(dir, "../current"), "core-test01");
 const reload = join(home, "reload.ts");
 await writeFile(reload, `export default pi => pi.registerCommand("test-reload", { handler: (_, ctx) => ctx.reload() });`, { flag: "wx" });
 await writeFile(join(home, "settings.json"), JSON.stringify({ retry: { enabled: false }, cacheWarming: "off" }), { flag: "wx" });

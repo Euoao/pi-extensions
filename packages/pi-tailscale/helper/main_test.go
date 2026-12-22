@@ -129,6 +129,7 @@ func TestSharedDaemon(t *testing.T) {
 	a, b := connect(), connect()
 	check(a, "POST /status", 200, 1)
 	check(b, "POST /status", 200, 2)
+	check(a, "POST /stop", 400, 0)
 	check(connect(), "CONNECT 203.0.113.42:443", 502, 0)
 	check(a, "POST /exit?id=missing", 400, 0)
 	a.Close()
@@ -143,6 +144,26 @@ func TestSharedDaemon(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("daemon did not stop after last Pi closed")
+	}
+}
+
+func TestStopRequiresIdleCore(t *testing.T) {
+	c, peer := net.Pipe()
+	defer c.Close()
+	defer peer.Close()
+	ctx := context.WithValue(t.Context(), connKey{}, c)
+	d := daemon{clients: map[net.Conn]bool{}, tunnels: map[net.Conn]bool{peer: true}}
+	if _, err := d.control(ctx, "/stop", ""); err == nil {
+		t.Fatal("stopped with a live tunnel")
+	}
+	delete(d.tunnels, peer)
+	d.opening++
+	if _, err := d.control(ctx, "/stop", ""); err == nil {
+		t.Fatal("stopped during dial")
+	}
+	d.opening--
+	if _, err := d.control(ctx, "/stop", ""); err != nil || d.stopping != c {
+		t.Fatalf("idle stop: %v", err)
 	}
 }
 

@@ -23,7 +23,8 @@ import (
 	"tailscale.com/util/dnsname"
 )
 
-const coreVersion = "0.1.0"
+var coreVersion = "0.1.0"
+
 const protocol = 1
 
 func main() {
@@ -80,6 +81,9 @@ func run(ctx context.Context, dir string, idle time.Duration) error {
 	if err != nil {
 		return err
 	}
+	// Keep the socket path until tsnet has released the identity for the next binary.
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	defer os.Remove(path)
 	defer ln.Close()
 	if err := os.Chmod(path, 0600); err != nil {
 		return err
@@ -105,12 +109,14 @@ func run(ctx context.Context, dir string, idle time.Duration) error {
 type connKey struct{}
 
 type daemon struct {
-	mu      sync.Mutex
-	node    *node
-	clients map[net.Conn]bool
-	tunnels map[net.Conn]bool
-	epoch   int
-	logs    []string
+	mu       sync.Mutex
+	node     *node
+	clients  map[net.Conn]bool
+	tunnels  map[net.Conn]bool
+	epoch    int
+	logs     []string
+	opening  int
+	stopping net.Conn
 }
 
 func serve(ctx context.Context, ln net.Listener, n *node, idle time.Duration) error {
@@ -130,14 +136,19 @@ func serve(ctx context.Context, ln net.Listener, n *node, idle time.Duration) er
 			return context.WithValue(ctx, connKey{}, c)
 		},
 		ConnState: func(c net.Conn, state http.ConnState) {
-			if state == http.StateClosed {
-				d.mu.Lock()
-				defer d.mu.Unlock()
-				if d.clients[c] {
-					delete(d.clients, c)
-					if len(d.clients) == 0 {
-						shutdown.Reset(idle)
-					}
+			if state != http.StateClosed && state != http.StateIdle {
+				return
+			}
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if c == d.stopping {
+				// Wait until net/http has flushed the /stop response.
+				ln.Close()
+			}
+			if state == http.StateClosed && d.clients[c] {
+				delete(d.clients, c)
+				if len(d.clients) == 0 {
+					shutdown.Reset(idle)
 				}
 			}
 		},
@@ -187,7 +198,18 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNodeID) (status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.clients[ctx.Value(connKey{}).(net.Conn)] = true
+	if d.stopping != nil {
+		return status{}, errors.New("daemon is stopping")
+	}
+	client := ctx.Value(connKey{}).(net.Conn)
+	d.clients[client] = true
+	if path == "/stop" {
+		if len(d.clients) > 1 || d.opening != 0 || len(d.tunnels) != 0 {
+			return status{}, errors.New("core busy: close other Pi clients and finish active tunnels first")
+		}
+		d.stopping = client
+		return status{}, nil
+	}
 	if path == "/logs" {
 		return status{Logs: slices.Clone(d.logs)}, nil
 	}
@@ -244,6 +266,10 @@ func (d *daemon) record(start time.Time, exit tailcfg.StableNodeID, target strin
 func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
 	start := time.Now()
 	d.mu.Lock()
+	if d.stopping != nil {
+		d.mu.Unlock()
+		return nil, errBlocked
+	}
 	s, err := d.node.snapshot(ctx, false)
 	if err != nil || !s.Ready {
 		d.invalidate()
@@ -252,9 +278,11 @@ func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
 		return nil, errBlocked
 	}
 	epoch := d.epoch
+	d.opening++
 	d.mu.Unlock()
 	conn, err := d.node.dial(ctx, target, s.routes)
 	d.mu.Lock()
+	d.opening--
 	defer d.mu.Unlock()
 	// Don't repopulate logs after logout, or reuse a connection after an exit change.
 	if epoch != d.epoch {

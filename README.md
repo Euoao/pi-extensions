@@ -51,8 +51,8 @@ To move the checkout, remove the old package reference first, then install from 
 Tested with Node.js 24, npm 11, and Pi 1.10.0. `pi-command-browser` runs directly from TypeScript. No build step or `npm install` is required for its current tests.
 
 ```sh
-npm install -w @euoao/pi-tailscale --legacy-peer-deps --no-package-lock  # Once, before testing all workspaces
-npm test                                        # All workspaces; pi-tailscale also requires Go
+npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock  # Once, for runtime builds and tests
+npm test                                        # Builds the standalone runtime and tests both workspaces
 npm test -w @euoao/pi-command-browser            # One package
 npm pack -w @euoao/pi-command-browser --dry-run  # Inspect the files that would ship
 ```

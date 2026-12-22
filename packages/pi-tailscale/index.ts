@@ -2,11 +2,13 @@ import { isIP } from "node:net";
 import { stripVTControlCharacters } from "node:util";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { coreActions, manageCore } from "./src/core.ts";
 import { Daemon, type Status } from "./src/daemon.ts";
+import { installed, loadProxy, protocol } from "./src/runtime.ts";
 import { loginLink } from "./src/login.ts";
 import { intercept, route } from "./src/proxy.ts";
 
-const actions = ["login", "exit", "on", "off", "status", "logs", "ip", "logout"] as const;
+const actions = ["login", "exit", "on", "off", "status", "core", "logs", "ip", "logout"] as const;
 // Only the opt-in survives a session replacement, not credentials or a disk preference.
 const enabledKey = Symbol.for("@euoao/pi-tailscale.enabled");
 const instance = globalThis as typeof globalThis & { [enabledKey]?: boolean };
@@ -24,7 +26,7 @@ function details(s: Status, enabled: boolean) {
 		`This Pi: ${enabled ? (s.ready ? "on" : "on (blocked)") : "off"}`,
 		`Shared node: ${s.state}${s.ip ? ` · ${s.ip}` : ""} · ${s.clients} Pi instance(s)`,
 		`Exit: ${label(s)}${s.exit && !s.ready ? " (unavailable)" : ""}`,
-		s.subnets === undefined ? "Old helper: rebuild and restart the shared daemon" : `Approved exit subnets: ${s.subnets}`,
+		`Core: ${s.version ?? "legacy"} · Approved exit subnets: ${s.subnets ?? "unknown"}`,
 	].join("\n");
 }
 
@@ -42,6 +44,23 @@ export default function tailscale(pi: ExtensionAPI) {
 		lastStatus = text;
 	}
 
+	function runtime() {
+		try {
+			const core = installed();
+			if (core) return core;
+		} catch {
+			throw new Error("Damaged or incompatible Tailscale core. Repair with /ts core install");
+		}
+		throw new Error("Tailscale core not installed. Use /ts core install");
+	}
+
+	async function attach() {
+		const core = runtime();
+		const s = await daemon.attach(core.binary);
+		if (s.protocol !== protocol || s.version !== core.version) throw new Error("Different core running. Close all Pi clients for 60 seconds, then retry");
+		return s;
+	}
+
 	async function toggle(ctx: ExtensionContext, on: boolean) {
 		if (!!restore === on) return;
 		// Drop cached provider WebSockets from the previous route.
@@ -49,7 +68,7 @@ export default function tailscale(pi: ExtensionAPI) {
 		if (on) {
 			await daemon.prepare();
 			if (closed) return;
-			restore = route(daemon.socket, pi.getSettings().httpIdleTimeoutMs);
+			restore = route(daemon.socket, loadProxy(runtime().proxy), pi.getSettings().httpIdleTimeoutMs);
 			instance[enabledKey] = true;
 			let polling = false;
 			poll = setInterval(async () => {
@@ -73,12 +92,12 @@ export default function tailscale(pi: ExtensionAPI) {
 		daemon = new Daemon(getAgentDir());
 		if (!instance[enabledKey]) return;
 		try {
-			await toggle(ctx, true);
-			if (!closed) footer(ctx, await daemon.attach());
-		} catch (error) {
+			const s = await attach();
 			if (closed) return;
-			restore ??= intercept();
-			footer(ctx);
+			await toggle(ctx, true);
+			footer(ctx, s);
+		} catch (error) {
+			if (instance[enabledKey] && !restore) restore = intercept();
 			if (ctx.hasUI) ctx.ui.notify(`Tailscale blocked: ${error}`, "error");
 		}
 	});
@@ -128,7 +147,8 @@ export default function tailscale(pi: ExtensionAPI) {
 	pi.registerCommand("ts", {
 		description: "Manage the shared Tailscale exit and route this Pi instance",
 		getArgumentCompletions(prefix) {
-			return actions.filter(a => a.startsWith(prefix)).map(a => ({ value: a, label: a }));
+			const choices = prefix.startsWith("core ") ? coreActions.map(a => `core ${a}`) : actions;
+			return choices.filter(a => a.startsWith(prefix)).map(a => ({ value: a, label: a }));
 		},
 		async handler(args, ctx) {
 			if (!ctx.hasUI) throw new Error("/ts requires interactive Pi or RPC");
@@ -136,25 +156,41 @@ export default function tailscale(pi: ExtensionAPI) {
 			busy = true;
 			try {
 				let action: string | undefined = args.trim();
-				let s = action ? undefined : await daemon.attach();
-				if (s) action = await ctx.ui.select(details(s, !!restore), actions.filter(a => a !== (restore ? "on" : "off")));
-				if (!action) return;
-				if (action === "on" || action === "off") {
-					if (!ctx.isIdle()) throw new Error("Wait for Pi to finish the current request before changing routing");
-					await toggle(ctx, action === "on");
-					footer(ctx, s);
-					if (action === "off") return ctx.ui.notify("Tailscale routing off for this Pi", "info");
+				if (!action) {
+					let title: string;
+					let choices: string[];
+					try {
+						const core = runtime();
+						const running = await daemon.running();
+						title = running ? details(running, !!restore) : `Tailscale core v${core.version} · stopped`;
+						choices = actions.filter(a => a !== (restore ? "on" : "off"));
+					} catch (error) {
+						title = (error as Error).message;
+						choices = restore ? ["off", "core"] : ["core install", "core"];
+					}
+					action = await ctx.ui.select(title, choices);
 				}
-				s ??= await daemon.attach();
+				if (!action) return;
+				if (action === "core" || action.startsWith("core ")) return await manageCore(ctx, daemon, action.slice(4).trim(), !!restore);
+				if (action === "off") {
+					if (!restore) return ctx.ui.notify("Tailscale routing is already off", "info");
+					await toggle(ctx, false);
+					footer(ctx);
+					return ctx.ui.notify("Tailscale routing off for this Pi", "info");
+				}
+				let s = await attach();
 				switch (action) {
 					case "login": s = await login(ctx, s); break;
 					case "exit": s = await selectExit(ctx, s); break;
 					case "logs": {
-						if (s.subnets === undefined) throw new Error("Old helper: rebuild and restart the shared daemon");
 						const { logs } = await daemon.call("logs");
 						return ctx.ui.notify(logs?.map(displayName).join("\n") || "No recent tunnel attempts", "info");
 					}
-					case "on": case "status": break;
+					case "on":
+						if (restore) break;
+						await toggle(ctx, true);
+						break;
+					case "status": break;
 					case "logout":
 						if (!await ctx.ui.confirm("Sign out the shared Tailscale node?",
 							`${s.clients} Pi instance(s) connected. Proxied requests will be blocked until login and exit selection.`, { blockedKind: "permission" })) return;

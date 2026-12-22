@@ -4,6 +4,23 @@
 
 让 Pi 支持的 HTTP 请求走 Tailscale 出口，不改系统路由。使用同一个 agent 目录的 Pi 进程共用一台设备、一个登录身份和一个出口。插件用运行 Pi 的机器的短主机名注册为 `pi-<hostname>`（例如 `pi-laptop`），取不到可用名称时回退为 `pi-agent`。重名时 Tailscale 可能添加数字后缀。**每个新启动的 Pi 进程默认关闭代理。**
 
+## 安装内核
+
+安装 Pi 插件**不会**安装或启动联网内核。在 Pi 中打开 `/ts` 选择**安装内核**，或直接运行 `/ts core install`。菜单也可检查、更新、重装和卸载内核；不会在 Pi 启动时自动更新。
+
+首次 GitHub Runtime Release 尚未发布前，可以本地构建并测试：
+
+```sh
+npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock
+npm run build -w @euoao/pi-tailscale
+archive="$PWD/packages/pi-tailscale/dist/pi-tailscale-runtime-linux-amd64.tar.gz"
+pi install "$PWD/packages/pi-tailscale"
+# 在 Pi 中执行 /ts core install，并提供以下两个参数：
+printf '%s %s\n' "$archive" "$(sha256sum "$archive" | cut -d' ' -f1)"
+```
+
+本地归档在运行前会要求确认。正式发布的归档会按 GitHub Release 提供的 SHA-256 校验。`/ts core update` 不允许降级。更新或卸载正在运行的内核前，必须关闭代理、其他 Pi 客户端及活动隧道。新内核会先做启动检查；失败时恢复旧版本。
+
 ## 本地试用
 
 当前仅支持 Linux x86-64，已在 Pi 1.10.0、Node.js 24 上验证。源码构建需要支持自动选择工具链的 Go 或 Go 1.27.4。不需要 root、TUN 设备或系统 Tailscale 客户端。你的 Tailnet 中需要有[已获批准且允许你使用的出口节点](https://tailscale.com/docs/features/exit-nodes)。
@@ -31,6 +48,7 @@ pi -e "$PWD/packages/pi-tailscale"
 | --- | --- | --- |
 | `/ts` | 当前进程 | 打开操作菜单。 |
 | `/ts status` | 两者 | 查看当前开关、共享节点状态、Tailscale IP、出口和连接的 Pi 实例数（包括未开启代理的实例）。 |
+| `/ts core` | 共享 | 查看、安装、更新、重装或卸载 Linux x64 内核。内核更新需手动执行。 |
 | `/ts logs` | 共享 | 查看最近 10 次隧道连接尝试（UTC 时间、出口 ID、目标域名、结果及耗时）。仅存于守护进程内存，注销或进程退出即清空。不记录请求路径、请求头、正文或登录链接。 |
 | `/ts login` | 共享 | 登录插件的独立设备。不要把登录链接发到对话里。 |
 | `/ts exit` | 共享 | 确认后切换出口或设为 None。清除出口会关闭现有隧道，并阻止新的隧道请求，直到重新选择出口或当前 Pi 执行 `/ts off`。 |
@@ -45,7 +63,7 @@ pi -e "$PWD/packages/pi-tailscale"
 
 在 A 上运行 Pi，选择 B 作为出口。B 还需发布覆盖目标 IP 的已批准子网路由。例如 `10.242.0.0/16` 已覆盖 `10.242.0.9`，无需再加 `/32`。确认 Tailnet 允许 A 上的插件节点访问目标端口；模型 URL 保留域名以便 TLS 验证。
 
-在 A 上执行 `/ts status` 查看当前出口的子网数量。若显示 `Old helper`，请重新构建，关闭所有共用该目录的 Pi，等待 60 秒后重启。发送一次模型请求后查看 `/ts logs`：`DNS:` 表示解析失败，`route:` 表示路由不可用，`TCP:` 表示建连失败。`TCP connected` 仅表示隧道已连通，不代表 TLS 或 API 请求成功。日志可能含内部域名和 IP，分享前请脱敏。
+在 A 上用 `/ts status` 查看内核版本和当前出口的子网数量。执行 `pi update` 后，如内核不存在，可在 `/ts core` 中重新安装，设备状态不会改变。发送一次模型请求后查看 `/ts logs`：`DNS:` 表示解析失败，`route:` 表示路由不可用，`TCP:` 表示建连失败。`TCP connected` 仅表示隧道已连通，不代表 TLS 或 API 请求成功。日志可能含内部域名和 IP，分享前请脱敏。
 
 ## 哪些流量会走出口
 
@@ -55,7 +73,7 @@ pi -e "$PWD/packages/pi-tailscale"
 
 ## 状态与卸载
 
-首个会话启动守护进程。全新安装在 `/ts login` 之前不会启动 Tailscale 网络。最后一个控制连接断开 60 秒后，守护进程退出。下次启动复用持久化身份和已选出口；已清除的出口不会恢复。不同 `--agent-dir` 相互独立。
+可选的内核及固定版本 `undici` 放在插件目录下的 `.runtime/`；Tailscale 设备密钥仍放在 `<agent-dir>/pi-tailscale/`。卸载内核会保留设备密钥。执行 `pi remove` 卸载 npm/Git 托管的 Pi 插件时，Pi 也会删除插件目录下的 `.runtime/`；之后可在 `/ts core` 中重新安装。Pi 执行 `pi remove <path>` 不会删除本地源码目录，该目录下的 `.runtime/` 也会保留，需手动清理。只有想撤销共享设备登录时，才先运行 `/ts logout`。另有 Pi 客户端或隧道正在使用时，内核更新和卸载会被拒绝。首次从旧版 helper 迁移时，须关闭所有 Pi 客户端并等待 60 秒再安装；旧版 helper 没有安全停止接口。
 
 `<agent-dir>/pi-tailscale/`（默认 `~/.pi/agent/pi-tailscale/`）须由当前用户拥有，权限为 `0700`。其中包含 `daemon.sock` 及设备密钥等敏感状态。同一系统账号下的其他进程也能访问。不要共享或提交此目录。Unix socket 路径超过 107 字节时，请改用更短的 agent 目录。
 
@@ -69,4 +87,4 @@ npm test -w @euoao/pi-tailscale
 npm pack -w @euoao/pi-tailscale --dry-run
 ```
 
-测试使用本地控制服务、DERP/STUN 和模拟 HTTPS 模型服务。在 `PATH` 中找到 `pi` 时，`TestPiExit` 会启动两个真实 Pi CLI 进程，否则跳过该用例。不需要真实账号或 API Key。`prepack` 会构建 Linux x64 helper 到 `bin/`，二进制不提交到 Git。
+测试会构建独立内核，并通过真实 Pi RPC 测试安装、更新、活动客户端拒绝和卸载。`TestPiExit` 使用本地控制服务、DERP/STUN 和模拟 HTTPS 模型；如果 `PATH` 中找不到 `pi`，则跳过该测试。使用 `pi-tailscale-runtime-v<version>` Git tag 可构建并发布 Runtime；本地开发时不要打 tag 或发布。

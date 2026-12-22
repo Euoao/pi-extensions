@@ -51,8 +51,8 @@ Pi 直接加载插件子目录，请保留仓库。以下命令在仓库根目�
 已在 Node.js 24、npm 11 和 Pi 1.10.0 上验证。Pi 直接加载 `pi-command-browser` 的 TypeScript 源码，单独测试该插件无需构建或安装依赖。
 
 ```sh
-npm install -w @euoao/pi-tailscale --legacy-peer-deps --no-package-lock  # 首次运行全量测试前执行
-npm test                                        # 所有工作区；pi-tailscale 还需要 Go
+npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --no-package-lock  # 构建内核和运行测试时首次执行
+npm test                                        # 构建独立内核并测试所有工作区
 npm test -w @euoao/pi-command-browser            # 只测试一个插件
 npm pack -w @euoao/pi-command-browser --dry-run  # 预览发布包包含的文件
 ```
