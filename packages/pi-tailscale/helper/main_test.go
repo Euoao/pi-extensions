@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/netmon"
 	"tailscale.com/types/key"
 )
 
@@ -27,6 +28,24 @@ func TestNodeHostname(t *testing.T) {
 		if got := nodeHostname(host); got != want {
 			t.Errorf("nodeHostname(%q) = %q, want %q", host, got, want)
 		}
+	}
+}
+
+func TestLocalLAN(t *testing.T) {
+	iface := netmon.Interface{Interface: &net.Interface{Flags: net.FlagUp}, AltAddrs: []net.Addr{
+		&net.IPNet{IP: net.IPv4(192, 168, 1, 10), Mask: net.CIDRMask(24, 32)},
+	}}
+	for addr, want := range map[string]bool{
+		"192.168.1.11": true, "192.168.1.10": false, "192.168.2.11": false,
+		"127.0.0.1": false, "169.254.169.254": false, "100.64.0.1": false, "8.8.8.8": false,
+	} {
+		if localAddress(netmon.InterfaceList{iface}, netip.MustParseAddr(addr)) != want {
+			t.Errorf("unexpected LAN decision for %s", addr)
+		}
+	}
+	iface.Flags = 0
+	if localAddress(netmon.InterfaceList{iface}, netip.MustParseAddr("192.168.1.11")) {
+		t.Fatal("accepted a down interface")
 	}
 }
 

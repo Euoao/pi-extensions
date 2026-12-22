@@ -97,7 +97,16 @@ func TestLoginAndRestart(t *testing.T) {
 		must.Get(n.server.Up(ctx))
 	}
 	login()
-	must.Get(n.snapshot(ctx, false))
+	defaults := settings{AcceptDNS: true, ShieldsUp: true}
+	if s := must.Get(n.snapshot(ctx, false)); s.Settings == nil || *s.Settings != defaults {
+		t.Fatalf("unexpected defaults: %+v", s.Settings)
+	}
+	if n.configure(ctx, "unknown", "on") == nil || n.configure(ctx, "shields-up", "invalid") == nil {
+		t.Fatal("accepted invalid setting")
+	}
+	must.Do(n.configure(ctx, "accept-dns", "off"))
+	must.Do(n.configure(ctx, "shields-up", "off"))
+	must.Do(n.configure(ctx, "exit-node-allow-lan-access", "on"))
 	id := n.self
 	must.Do(n.server.Store.WriteState(exitKey(id), []byte("offline-exit")))
 	must.Do(n.server.Close())
@@ -110,9 +119,15 @@ func TestLoginAndRestart(t *testing.T) {
 	if id == "" || n.self != id || s.Exit != "offline-exit" || s.Ready {
 		t.Fatalf("did not restore the same identity with its unavailable exit: %+v", s)
 	}
+	if s.Settings == nil || *s.Settings != (settings{AllowLAN: true}) {
+		t.Fatalf("settings lost on restart: %+v", s.Settings)
+	}
+	if prefs := must.Get(n.client.GetPrefs(ctx)); prefs.ShieldsUp || prefs.CorpDNS || prefs.ExitNodeAllowLANAccess {
+		t.Fatal("unexpected effective preferences without an active exit")
+	}
 	must.Do(n.logout(ctx))
 	login()
-	if s := must.Get(n.snapshot(ctx, false)); s.Exit != "" || s.Ready {
+	if s := must.Get(n.snapshot(ctx, false)); s.Exit != "" || s.Ready || s.Settings == nil || *s.Settings != defaults {
 		t.Fatal("restored exit from previous login")
 	}
 }
@@ -192,6 +207,28 @@ func TestPiExit(t *testing.T) {
 	if err := n.start(); err != nil {
 		t.Fatal(err)
 	}
+	for _, exit := range must.Get(n.snapshot(ctx, false)).Exits {
+		if exit.Name == "london" {
+			must.Do(n.selectExit(ctx, exit.ID))
+		}
+	}
+	must.Do(n.configure(ctx, "accept-dns", "off"))
+	must.Do(n.configure(ctx, "exit-node-allow-lan-access", "on"))
+	if prefs := must.Get(n.client.GetPrefs(ctx)); !prefs.ShieldsUp || prefs.CorpDNS || !prefs.ExitNodeAllowLANAccess {
+		t.Fatal("settings did not reach tsnet")
+	}
+	s := must.Get(n.snapshot(ctx, false))
+	ips := must.Get(n.resolve(ctx, "office.example.com", s))
+	if len(ips) != 1 || ips[0].String() != "10.242.0.9" {
+		t.Fatalf("exit DNS: %v", ips)
+	}
+	s.exitDNS = ""
+	if _, err := n.resolve(ctx, "localhost", s); err == nil {
+		t.Fatal("fell back to the host resolver without exit DNS")
+	}
+	must.Do(n.configure(ctx, "exit-node-allow-lan-access", "off"))
+	must.Do(n.configure(ctx, "accept-dns", "on"))
+	must.Do(n.selectExit(ctx, ""))
 	home := t.TempDir()
 	dir := filepath.Join(home, "pi-tailscale")
 	must.Do(os.Mkdir(dir, 0700))

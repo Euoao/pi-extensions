@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -21,10 +22,25 @@ import (
 	"tailscale.com/util/dnsname"
 )
 
-type exitNode struct {
+type device struct {
 	ID     tailcfg.StableNodeID `json:"id"`
 	Name   string               `json:"name"`
+	IP     string               `json:"ip"`
+	OS     string               `json:"os"`
 	Online bool                 `json:"online"`
+	Exit   bool                 `json:"exit"`
+}
+
+func deviceInfo(p *ipnstate.PeerStatus) device {
+	name, _, _ := strings.Cut(p.DNSName, ".")
+	if name == "" {
+		name = p.HostName
+	}
+	d := device{ID: p.ID, Name: name, OS: p.OS, Online: p.Online && !p.Expired, Exit: p.ExitNodeOption}
+	if len(p.TailscaleIPs) > 0 {
+		d.IP = p.TailscaleIPs[0].String()
+	}
+	return d
 }
 
 type status struct {
@@ -33,12 +49,18 @@ type status struct {
 	State    string               `json:"state"`
 	IP       string               `json:"ip"`
 	Exit     tailcfg.StableNodeID `json:"exit"`
-	Exits    []exitNode           `json:"exits"`
+	Exits    []device             `json:"exits"`
+	Hostname string               `json:"hostname,omitempty"`
+	Tailnet  string               `json:"tailnet,omitempty"`
+	Online   int                  `json:"online"`
+	Devices  []device             `json:"devices,omitempty"`
+	Settings *settings            `json:"settings,omitempty"`
 	Ready    bool                 `json:"ready"`
 	Clients  int                  `json:"clients"`
 	AuthURL  string               `json:"authURL,omitempty"`
 	Subnets  int                  `json:"subnets"`
 	Logs     []string             `json:"logs,omitempty"`
+	exitDNS  string
 	routes   []netip.Prefix
 }
 
@@ -52,7 +74,13 @@ func (s status) available(id tailcfg.StableNodeID) bool {
 }
 
 func describe(st *ipnstate.Status, selected tailcfg.StableNodeID) status {
-	s := status{State: st.BackendState, Exit: selected, Exits: []exitNode{}}
+	s := status{State: st.BackendState, Exit: selected, Exits: []device{}}
+	if st.Self != nil {
+		s.Hostname = deviceInfo(st.Self).Name
+	}
+	if st.CurrentTailnet != nil {
+		s.Tailnet = st.CurrentTailnet.MagicDNSSuffix
+	}
 	if len(st.TailscaleIPs) != 0 {
 		s.IP = st.TailscaleIPs[0].String()
 	}
@@ -65,14 +93,15 @@ func describe(st *ipnstate.Status, selected tailcfg.StableNodeID) status {
 				}
 			}
 		}
-		if !p.ExitNodeOption || p.ID == "" {
-			continue
+		if p.Online && !p.Expired {
+			s.Online++
 		}
-		name, _, _ := strings.Cut(p.DNSName, ".")
-		if name == "" {
-			name = p.HostName
+		if p.ExitNodeOption && p.ID != "" {
+			s.Exits = append(s.Exits, deviceInfo(p))
+			if p.ID == selected && len(p.PeerAPIURL) > 0 {
+				s.exitDNS = p.PeerAPIURL[0] + "/dns-query"
+			}
 		}
-		s.Exits = append(s.Exits, exitNode{p.ID, name, p.Online && !p.Expired})
 	}
 	s.Subnets = len(s.routes)
 	exit := st.ExitNodeStatus
@@ -85,6 +114,7 @@ type node struct {
 	client *local.Client
 	self   tailcfg.StableNodeID
 	exit   tailcfg.StableNodeID
+	prefs  settings
 }
 
 func (n *node) start() error {
@@ -92,25 +122,70 @@ func (n *node) start() error {
 	if err != nil {
 		return err
 	}
+	// tsnet starts with fresh preferences; protect incoming traffic before the first status poll.
+	if _, err := lc.EditPrefs(context.Background(), &ipn.MaskedPrefs{Prefs: ipn.Prefs{ShieldsUp: true}, ShieldsUpSet: true}); err != nil {
+		return err
+	}
 	n.client = lc
 	return nil
 }
 
-func (n *node) apply(ctx context.Context, id tailcfg.StableNodeID) error {
+type settings struct {
+	AcceptDNS bool `json:"accept-dns"`
+	ShieldsUp bool `json:"shields-up"`
+	AllowLAN  bool `json:"exit-node-allow-lan-access"`
+}
+
+func settingsKey(self tailcfg.StableNodeID) ipn.StateKey { return ipn.StateKey("pi-settings:" + self) }
+
+func (n *node) apply(ctx context.Context, id tailcfg.StableNodeID, prefs settings) error {
 	_, err := n.client.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:         ipn.Prefs{ExitNodeID: id, RouteAll: id != "", ShieldsUp: true},
-		ExitNodeIDSet: true, ShieldsUpSet: true, RouteAllSet: true,
+		Prefs: ipn.Prefs{ExitNodeID: id, RouteAll: id != "", ShieldsUp: prefs.ShieldsUp,
+			CorpDNS: prefs.AcceptDNS, ExitNodeAllowLANAccess: id != "" && prefs.AllowLAN},
+		ExitNodeIDSet: true, ShieldsUpSet: true, RouteAllSet: true, CorpDNSSet: true, ExitNodeAllowLANAccessSet: true,
 	})
 	return err
 }
 
-// tsnet starts with fresh preferences. Restore only the exit chosen for this identity.
+func (n *node) configure(ctx context.Context, key, value string) error {
+	if n.self == "" || (value != "on" && value != "off") {
+		return errors.New("expected an active device and on or off")
+	}
+	next := n.prefs
+	switch key {
+	case "accept-dns":
+		next.AcceptDNS = value == "on"
+	case "shields-up":
+		next.ShieldsUp = value == "on"
+	case "exit-node-allow-lan-access":
+		next.AllowLAN = value == "on"
+	default:
+		return errors.New("unknown network setting")
+	}
+	if next == n.prefs {
+		return nil
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := n.apply(ctx, n.exit, next); err != nil {
+		return err
+	}
+	if err := n.server.Store.WriteState(settingsKey(n.self), data); err != nil {
+		return errors.Join(err, n.apply(ctx, n.exit, n.prefs))
+	}
+	n.prefs = next
+	return nil
+}
+
+// Keep the original per-device exit key so existing installations retain their choice.
 func exitKey(self tailcfg.StableNodeID) ipn.StateKey { return ipn.StateKey("pi-exit:" + self) }
 
 func (n *node) snapshot(ctx context.Context, login bool) (status, error) {
 	if n.client == nil {
 		if !login {
-			return status{State: "NeedsLogin", Exits: []exitNode{}}, nil
+			return status{State: "NeedsLogin", Exits: []device{}}, nil
 		}
 		if err := n.start(); err != nil {
 			return status{}, err
@@ -155,11 +230,23 @@ func (n *node) snapshot(ctx context.Context, login bool) (status, error) {
 		if err != nil && !errors.Is(err, ipn.ErrStateNotExist) {
 			return status{}, err
 		}
-		n.self, n.exit = st.Self.ID, tailcfg.StableNodeID(saved)
+		prefs := settings{AcceptDNS: true, ShieldsUp: true}
+		data, err := n.server.Store.ReadState(settingsKey(st.Self.ID))
+		if err == nil {
+			if err := json.Unmarshal(data, &prefs); err != nil {
+				return status{}, err
+			}
+		} else if !errors.Is(err, ipn.ErrStateNotExist) {
+			return status{}, err
+		}
+		if err := n.apply(ctx, "", prefs); err != nil {
+			return status{}, err
+		}
+		n.self, n.exit, n.prefs = st.Self.ID, tailcfg.StableNodeID(saved), prefs
 	}
 	s := describe(st, n.exit)
 	if s.State == "Running" && s.available(n.exit) && (st.ExitNodeStatus == nil || st.ExitNodeStatus.ID != n.exit) {
-		if err := n.apply(ctx, n.exit); err != nil {
+		if err := n.apply(ctx, n.exit, n.prefs); err != nil {
 			return status{}, err
 		}
 		st, err = n.client.Status(ctx)
@@ -168,6 +255,10 @@ func (n *node) snapshot(ctx context.Context, login bool) (status, error) {
 		}
 		s = describe(st, n.exit)
 	}
+	if s.State == "Running" && n.self != "" {
+		prefs := n.prefs // Immutable snapshot: dials run outside the daemon lock.
+		s.Settings = &prefs
+	}
 	if login {
 		s.AuthURL = st.AuthURL
 	}
@@ -175,7 +266,7 @@ func (n *node) snapshot(ctx context.Context, login bool) (status, error) {
 }
 
 func (n *node) selectExit(ctx context.Context, id tailcfg.StableNodeID) error {
-	if err := n.apply(ctx, id); err != nil {
+	if err := n.apply(ctx, id, n.prefs); err != nil {
 		return err
 	}
 	var saved []byte // nil removes the saved exit when the user chooses None.
@@ -196,6 +287,9 @@ func (n *node) logout(ctx context.Context) error {
 	}
 	n.exit = ""
 	if n.self != "" {
+		if err := n.server.Store.WriteState(settingsKey(n.self), nil); err != nil {
+			return err
+		}
 		if err := n.server.Store.WriteState(exitKey(n.self), nil); err != nil {
 			return err
 		}
@@ -207,22 +301,41 @@ func (n *node) logout(ctx context.Context) error {
 var errBlocked = errors.New("exit not ready or changed")
 var errNonPublic = errors.New("no approved subnet on selected exit")
 
-func (n *node) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+func (n *node) resolve(ctx context.Context, host string, s status) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return []netip.Addr{ip}, nil
 	}
 	name, err := dnsname.ToFQDN(host)
-	if err != nil || !n.server.Sys().DNSManager.Get().Resolver().HasConfiguredRouteFor(name) {
+	if err != nil {
+		return nil, errors.New("DNS: invalid hostname")
+	}
+	if !s.Settings.AcceptDNS && s.exitDNS == "" {
+		return nil, errors.New("DNS: selected exit has no DNS proxy")
+	}
+	if s.Settings.AcceptDNS && !n.server.Sys().DNSManager.Get().Resolver().HasConfiguredRouteFor(name) {
 		return nil, errors.New("DNS: no configured route")
 	}
 	// Unlike Server.LookupIP, QueryDNS never retries via Pi's host resolver.
 	var ips []netip.Addr
 	failure := errors.New("DNS: no A or AAAA records")
 	for _, family := range []string{"A", "AAAA"} {
-		wire, _, err := n.client.QueryDNS(ctx, name.WithTrailingDot(), family)
+		var wire []byte
+		kind := dnsmessage.TypeA
+		if family == "AAAA" {
+			kind = dnsmessage.TypeAAAA
+		}
+		if s.Settings.AcceptDNS {
+			wire, _, err = n.client.QueryDNS(ctx, name.WithTrailingDot(), family)
+		} else {
+			wire, err = n.queryExitDNS(ctx, s.exitDNS, name, kind)
+		}
 		var msg dnsmessage.Message
 		if err != nil || msg.Unpack(wire) != nil || !msg.Response || msg.Truncated {
 			failure = errors.New("DNS: query failed or invalid response")
+			continue
+		}
+		if len(msg.Questions) != 1 || msg.Questions[0].Type != kind || !strings.EqualFold(msg.Questions[0].Name.String(), name.WithTrailingDot()) {
+			failure = errors.New("DNS: mismatched question")
 			continue
 		}
 		if msg.RCode != dnsmessage.RCodeSuccess {
@@ -253,7 +366,7 @@ func hasSubnetRoute(routes []netip.Prefix, ip netip.Addr) bool {
 	return false
 }
 
-func (n *node) dial(ctx context.Context, target string, routes []netip.Prefix) (net.Conn, error) {
+func (n *node) dial(ctx context.Context, target string, s status) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil || host == "" {
 		return nil, errBlocked
@@ -264,7 +377,7 @@ func (n *node) dial(ctx context.Context, target string, routes []netip.Prefix) (
 	}
 	d := n.server.Sys().Dialer.Get()
 	var targets []netip.AddrPort
-	ips, err := n.resolve(ctx, host)
+	ips, err := n.resolve(ctx, host, s)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +387,11 @@ func (n *node) dial(ctx context.Context, target string, routes []netip.Prefix) (
 		if ip.Zone() != "" || !ip.IsGlobalUnicast() {
 			continue
 		}
-		if ip.IsPrivate() && !hasSubnetRoute(routes, ip) {
+		if ip.IsPrivate() && !hasSubnetRoute(s.routes, ip) {
+			// DNS answers must never be able to opt a request into direct LAN access.
+			if s.Settings.AllowLAN && net.ParseIP(host) != nil && onLocalLAN(ip) {
+				return dialLAN(ctx, netip.AddrPortFrom(ip, uint16(p)))
+			}
 			denied = ip
 			continue
 		}

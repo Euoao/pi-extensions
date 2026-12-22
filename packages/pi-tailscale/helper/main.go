@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -185,7 +186,11 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected empty POST", http.StatusBadRequest)
 		return
 	}
-	s, err := d.control(ctx, r.URL.Path, tailcfg.StableNodeID(r.URL.Query().Get("id")))
+	arg := r.URL.Query().Get("id")
+	if r.URL.Path == "/settings" {
+		arg = r.URL.Query().Get("setting")
+	}
+	s, err := d.control(ctx, r.URL.Path, arg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -195,7 +200,7 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(s)
 }
 
-func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNodeID) (status, error) {
+func (d *daemon) control(ctx context.Context, path, arg string) (status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.stopping != nil {
@@ -224,7 +229,32 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 	case "/status", "/login":
 		s.Clients = len(d.clients)
 		return s, nil
+	case "/devices":
+		if s.State != "Running" {
+			return status{}, errors.New("sign in with /ts login first")
+		}
+		st, err := d.node.client.Status(ctx)
+		if err != nil {
+			return status{}, err
+		}
+		for _, peer := range st.Peer {
+			if peer.Online && !peer.Expired {
+				s.Devices = append(s.Devices, deviceInfo(peer))
+			}
+		}
+		s.Clients = len(d.clients)
+		return s, nil
+	case "/settings":
+		key, value, ok := strings.Cut(arg, "=")
+		if !ok || s.Settings == nil {
+			return status{}, errors.New("expected a network setting on a signed-in node")
+		}
+		if err := d.node.configure(ctx, key, value); err != nil {
+			return status{}, err
+		}
+		d.invalidate()
 	case "/exit", "/exit/clear":
+		id := tailcfg.StableNodeID(arg)
 		if s.State != "Running" || (path == "/exit" && !s.available(id)) {
 			return status{}, errors.New("exit node unavailable")
 		}
@@ -256,6 +286,9 @@ func (d *daemon) record(start time.Time, exit tailcfg.StableNodeID, target strin
 	result := fmt.Sprint(err)
 	if conn != nil {
 		result = "TCP connected: " + conn.RemoteAddr().String()
+		if _, direct := conn.(*lanConn); direct {
+			result = "LAN direct: " + conn.RemoteAddr().String()
+		}
 	}
 	if len(d.logs) == 10 {
 		d.logs = d.logs[1:]
@@ -271,7 +304,7 @@ func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
 		return nil, errBlocked
 	}
 	s, err := d.node.snapshot(ctx, false)
-	if err != nil || !s.Ready {
+	if err != nil || !s.Ready || s.Settings == nil {
 		d.invalidate()
 		d.record(start, s.Exit, target, nil, errBlocked)
 		d.mu.Unlock()
@@ -280,7 +313,7 @@ func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
 	epoch := d.epoch
 	d.opening++
 	d.mu.Unlock()
-	conn, err := d.node.dial(ctx, target, s.routes)
+	conn, err := d.node.dial(ctx, target, s)
 	d.mu.Lock()
 	d.opening--
 	defer d.mu.Unlock()
