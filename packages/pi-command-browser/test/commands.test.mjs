@@ -115,6 +115,16 @@ const args = await getArguments({
 		] };
 	},
 }, fast, signal);
+test("filter files and resource values without rejecting plain arguments or path-like labels", async () => {
+	const keep = ["usage", "cache-clear", "config set", "dev", "prod", "true", "fast:1"];
+	const skip = ["/tmp/file", "~/repo", "./src", "../config", "src/index.ts", "C:\\Users\\demo", "@/tmp/file",
+		"openai/gpt-5", "feat/test", "https://example.com", "npm:package", "git:repo"];
+	const items = [...keep, ...skip].map(value => ({ value, label: "a/b" }));
+	items.push({ value: "file.txt", label: "file", trigger: "@" });
+	const result = await getArguments({ getSuggestions: async () => ({ prefix: "", items }) }, fast, signal);
+	assert.deepEqual(result.map(item => item.name), keep.map(value => `fast:1 ${value}`));
+});
+
 test("argument rows preserve the invocation name and match labels, values and translations", async () => {
 	assert.deepEqual(args.map(a => [a.name, a.argumentLabel, a.description]), [
 		["fast:1 usage", "Stats", "Show statistics"], ["fast:1 config", "Config", undefined],
@@ -253,6 +263,9 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 			if (requests === 2) throw new Error("private provider detail");
 			return [{ value: "usage", label: "Stats", description: "Show statistics" }];
 		},
+	}, {
+		name: usage.name,
+		getArgumentCompletions: () => [{ value: "/tmp/private", label: "File", description: "Private path" }],
 	}], agent);
 	commands.push(fast, usage);
 	let editor;

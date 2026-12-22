@@ -12,7 +12,9 @@ export async function getArguments(provider: AutocompleteProvider, command: Slas
 	const result = await provider.getSuggestions([line], 0, line.length, { signal });
 	if (!result || result.prefix !== "") return [];
 	const clean = (text: string) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").trim();
-	return result.items.flatMap(({ value, label, description }): Argument[] => {
+	return result.items.flatMap(({ value, label, description, trigger }): Argument[] => {
+		// Pi mixes subcommands, file completions and resource identifiers in the same list.
+		if (trigger === "@" || /[/\\]/.test(value) || /^(?:npm|git):/i.test(value.trimStart())) return [];
 		if (!value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return [];
 		return [{
 			...command, name: `${command.name} ${value}`, argumentLabel: clean(label ?? "") || value,

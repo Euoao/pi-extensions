@@ -36,7 +36,9 @@ In an existing Pi session, run `/reload`, then `/commands`.
 
 In the overview or plugin details, use `j` / `k` to select a command such as `/context`, and press `→` to see `usage`, `injections`, `config`, and their descriptions. Press `↓` to select `usage`, then `Enter` to close the overlay and put `/context usage` in the editor **without running it**.
 
-`Space` toggles the selected command. `a` expands all matching commands, then collapses them on the next press. During a batch, press `a` to cancel and collapse. Lookups run four at a time and successful results (including empty ones) are reused until you close the overlay. Search includes expanded suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
+`Space` toggles the selected command. `a` expands all matching commands, then collapses them on the next press. During a batch, press `a` to cancel and collapse. Lookups run four at a time and successful results (including empty ones) are reused until you close the overlay. Search includes expanded suggestions.
+
+Pi doesn't distinguish subcommands from other arguments. Before display, search or translation, the browser skips file suggestions triggered by `@`, values containing `/` or `\`, and values starting with `npm:` or `git:`. This hides legitimate subcommands containing slashes too, while plain arguments such as `dev` remain visible. Pi's editor completions are unchanged. Commands without empty-prefix completions won't show any subcommands.
 
 ### Controls
 
