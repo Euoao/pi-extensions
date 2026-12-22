@@ -126,7 +126,7 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 	assert.match(await first.prompt(`/ts core install ${v2}`), /core busy/);
 	await second.close();
 	second = undefined;
-	assert.match(await first.prompt(`/ts core install ${v2}`), /Core v0\.2\.0 installed/);
+	assert.match(await first.prompt("/ts core install ./core-v2.tar.gz"), /Core v0\.2\.0 installed/);
 	assert.match(await first.prompt("/ts core status"), /v0\.2\.0/);
 	const bad = join(stage, "bin/pi-tailscale");
 	const badManifest = JSON.parse(await readFile(manifestPath, "utf8"));

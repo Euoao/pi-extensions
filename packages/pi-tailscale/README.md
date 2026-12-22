@@ -10,13 +10,13 @@ Installing this Pi package does **not** install or start its network core. Open 
 
 **Verify without publishing.** Push plugin or runtime CI changes to `feat/pi-tailscale` or `main`. In [Actions](https://github.com/Euoao/pi-extensions/actions), open **Tailscale runtime** for that commit. Expect `verify` to pass and `release` to be skipped. Once the workflow is on the default branch, **Run workflow** also runs verification only. Neither path publishes to GitHub Releases or npm.
 
-Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it, then install the archive by absolute path in Pi:
+Download `pi-tailscale-runtime-linux-amd64` from the run's **Artifacts** within seven days. Unzip it, then pass the archive path to Pi:
 
 ```text
 /ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
 ```
 
-Confirm the prompt, then run `/ts core status`. An absolute path also works. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
+Relative paths are resolved from Pi's working directory. Confirm the prompt, then run `/ts core status`. Do not unpack the `.tar.gz` itself. `/ts core check` does not discover verification artifacts.
 
 Alternatively, build from the repository root:
 

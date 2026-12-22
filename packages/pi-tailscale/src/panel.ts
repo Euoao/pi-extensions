@@ -91,6 +91,7 @@ export async function choose(ctx: ExtensionCommandContext, title: string, subtit
 		return value === undefined ? undefined : rows[choices.indexOf(value)]?.id;
 	}
 	const { Input, truncateToWidth, visibleWidth, wrapTextWithAnsi } = await import("@earendil-works/pi-tui");
+	const longestLabel = rows.reduce((max, row) => Math.max(max, visibleWidth(row.label)), 0);
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
 		const input = options.search ? new Input({ prompt: "  Search: ", placeholder: "Name or IP" }) : undefined;
 		let filtered = rows;
@@ -135,11 +136,12 @@ export async function choose(ctx: ExtensionCommandContext, title: string, subtit
 				size = Math.max(1, Math.min(12, tui.terminal.rows - lines.length - 9));
 				const start = Math.max(0, Math.min(index - Math.floor(size / 2), filtered.length - size));
 				if (!filtered.length) lines.push(fg("muted", rows.length ? "  No matches" : "  No online devices"));
+				const labelWidth = Math.min(longestLabel, Math.floor((width - 6) / 2));
 				for (const [offset, row] of filtered.slice(start, start + size).entries()) {
 					const active = index === start + offset;
-					const value = truncateToWidth(row.value ?? "", Math.floor(width * 0.5));
-					const left = truncateToWidth(row.label, width - visibleWidth(value) - 6);
-					const gap = " ".repeat(Math.max(1, width - visibleWidth(value) - visibleWidth(left) - 4));
+					const value = truncateToWidth(row.value ?? "", width - labelWidth - 6);
+					const left = truncateToWidth(row.label, labelWidth);
+					const gap = " ".repeat(labelWidth - visibleWidth(left) + 2);
 					const color = row.inactive ? "dim" : value === "● On" ? "success" : value === "! Blocked" ? "warning" : "muted";
 					lines.push((active ? fg("accent", theme.bold(`› ${left}`)) : `  ${row.inactive ? fg("dim", left) : left}`) + gap + fg(color, value));
 				}

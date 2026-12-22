@@ -10,13 +10,13 @@
 
 **不发布也能验证。** 推送插件或内核 CI 相关改动到 `feat/pi-tailscale` 或 `main`，在 [Actions](https://github.com/Euoao/pi-extensions/actions) 打开对应提交的 **Tailscale runtime**。`verify` 成功且 `release` 跳过是预期结果。工作流进入默认分支后，也可用 **Run workflow** 手动验证。两种方式都不会发布 Release 或 npm 包。
 
-从该次运行的 **Artifacts** 下载 `pi-tailscale-runtime-linux-amd64`（保留 7 天），解压 ZIP，然后在 Pi 中用归档的绝对路径安装：
+从该次运行的 **Artifacts** 下载 `pi-tailscale-runtime-linux-amd64`（保留 7 天），解压 ZIP，然后在 Pi 中指定归档路径安装：
 
 ```text
 /ts core install ~/Downloads/pi-tailscale-runtime-linux-amd64.tar.gz
 ```
 
-确认提示后运行 `/ts core status`。也支持绝对路径。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
+相对路径以 Pi 的当前工作目录为准。确认提示后运行 `/ts core status`。不要再解压 `.tar.gz`。验证包不会被 `/ts core check` 发现。
 
 也可以在仓库根目录自行构建：
 
