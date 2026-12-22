@@ -28,16 +28,18 @@ type exitNode struct {
 }
 
 type status struct {
-	State   string               `json:"state"`
-	IP      string               `json:"ip"`
-	Exit    tailcfg.StableNodeID `json:"exit"`
-	Exits   []exitNode           `json:"exits"`
-	Ready   bool                 `json:"ready"`
-	Clients int                  `json:"clients"`
-	AuthURL string               `json:"authURL,omitempty"`
-	Subnets int                  `json:"subnets"`
-	Logs    []string             `json:"logs,omitempty"`
-	routes  []netip.Prefix
+	Version  string               `json:"version"`
+	Protocol int                  `json:"protocol"`
+	State    string               `json:"state"`
+	IP       string               `json:"ip"`
+	Exit     tailcfg.StableNodeID `json:"exit"`
+	Exits    []exitNode           `json:"exits"`
+	Ready    bool                 `json:"ready"`
+	Clients  int                  `json:"clients"`
+	AuthURL  string               `json:"authURL,omitempty"`
+	Subnets  int                  `json:"subnets"`
+	Logs     []string             `json:"logs,omitempty"`
+	routes   []netip.Prefix
 }
 
 func (s status) available(id tailcfg.StableNodeID) bool {

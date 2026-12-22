@@ -1,0 +1,34 @@
+name: Publish Tailscale runtime
+
+on:
+  push:
+    tags: ['pi-tailscale-runtime-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm install -w @euoao/pi-tailscale --include=dev --legacy-peer-deps --ignore-scripts --no-package-lock
+      - run: npm run build -w @euoao/pi-tailscale
+      - run: npm test -w @euoao/pi-tailscale
+      - name: Verify runtime and release tag
+        working-directory: packages/pi-tailscale/dist
+        run: |
+          sha256sum -c *.sha256
+          version=$(tar -xOzf *.tar.gz manifest.json | jq -er .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "pi-tailscale-runtime-v$version"
+      - name: Publish runtime independently of npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packages/pi-tailscale/dist/*.tar.gz{,.sha256} --verify-tag --latest=false --generate-notes

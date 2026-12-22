@@ -23,7 +23,14 @@ import (
 	"tailscale.com/util/dnsname"
 )
 
+const coreVersion = "0.1.0"
+const protocol = 1
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Printf(`{"version":%q,"protocol":%d}`, coreVersion, protocol)
+		return
+	}
 	if len(os.Args) != 2 {
 		log.Fatal("usage: pi-tailscale <private-state-directory>")
 	}
@@ -172,6 +179,7 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.Version, s.Protocol = coreVersion, protocol
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(s)
 }
