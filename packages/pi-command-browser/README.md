@@ -36,14 +36,15 @@ In an existing Pi session, run `/reload`, then `/commands`.
 
 For example, open the details for `pi-context-view`, select `/context`, and press `→` to see `usage`, `injections`, `config`, and their descriptions. Press `↓` to select `usage`, then `Enter` to close the overlay and put `/context usage` in the editor **without running it**.
 
-Only `→` asks Pi for the suggestions you would see after typing `/<command> ` with a trailing space. One command expands at a time. Search includes its suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
+Only `→` or `l` asks Pi for the suggestions you would see after typing `/<command> ` with a trailing space. One command expands at a time. Search includes its suggestions. Some are ordinary arguments like paths, and commands that don't offer completions for an empty argument won't show any subcommands.
 
 ### Controls
 
 | Key | Overview | Plugin details |
 | --- | --- | --- |
 | `j` / `k` or `↓` / `↑` | Select next / previous plugin | Select a command or suggestion |
-| `→` / `←` | — | Expand suggestions / collapse or cancel lookup |
+| `←` / `h` | — | Collapse suggestions or cancel lookup |
+| `→` / `l` | — | Expand suggestions |
 | `Enter` | Open the selected plugin | Fill the editor with the selected command |
 | `PgUp` / `PgDn` | Page through results | Page through commands |
 | `/` | Search the listed plugins | Search this plugin |

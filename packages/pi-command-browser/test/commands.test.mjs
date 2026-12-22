@@ -264,7 +264,8 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 			const render = () => panel.render(80).join("\n");
 			const key = data => { panel.handleInput(data); return render(); };
 			const tick = () => new Promise(resolve => setImmediate(resolve));
-			assert.match(key("\r"), /Plugin details/);
+			assert.match(key("\r"), /╭ npm:@example\/pi-usage \(2\)/);
+			assert.match(render(), /←→ h\/l Fold\/Expand/);
 			assert.equal(requests, 0);
 			assert.match(key("\x1b[C"), /Loading/);
 			key("j");
@@ -283,7 +284,11 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 			await tick();
 			assert.match(render(), /Stats  Show statistics/);
 			assert.doesNotMatch(key("\x1b[D"), /Stats/);
-			key("\x1b[C");
+			key("l");
+			await tick();
+			assert.match(render(), /Stats/);
+			assert.doesNotMatch(key("h"), /Stats/);
+			key("l");
 			await tick();
 			assert.match(key("j"), /› +Stats/);
 			key("\r");

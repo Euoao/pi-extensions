@@ -68,8 +68,8 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				const help = translated ? translations.get(cmd) ?? cmd.description : cmd.description;
 				return `  ${label}${help ? `  ${help}` : ""}`;
 			});
-			const section = [theme?.fg("accent", title) ?? title, ...lines];
-			return details ? section : [section.join("\n")];
+			if (details) return lines;
+			return [[theme?.fg("accent", title) ?? title, ...lines].join("\n")];
 		});
 	}
 	if (ctx.mode !== "tui") return ctx.ui.notify(sections().join("\n\n"), "info");
@@ -90,7 +90,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				starts.length = 0;
 				for (const block of blocks) {
 					if (lines.length && !parent) lines.push("");
-					if (!parent || lines.length) starts.push(lines.length);
+					starts.push(lines.length);
 					lines.push(...block.render(width));
 				}
 				return lines;
@@ -246,8 +246,8 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				else if (matchesKey(data, "j")) move(1);
 				else if (matchesKey(data, "k")) move(-1);
 				else if (matchesKey(data, "q")) return switchPanel();
-				else if (parent && matchesKey(data, "right")) void expand();
-				else if (parent && matchesKey(data, "left")) collapse();
+				else if (parent && (matchesKey(data, "right") || matchesKey(data, "l"))) void expand();
+				else if (parent && (matchesKey(data, "left") || matchesKey(data, "h"))) collapse();
 				else if (keys.matches(data, "tui.select.confirm")) {
 					if (!parent) return switchPanel(selected);
 					const cmd = current();
@@ -307,9 +307,10 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 				const progress = lines.length > height ? `  ${top + 1}–${top + visible.length}/${lines.length}` : "";
 				const count = groups.reduce((sum, [, commands]) => sum + commandCount(commands), 0);
 				const stats = inner >= 48 ? ` · ${groups.length} plugins · ${count} commands` : "";
-				const title = truncateToWidth(` ${parent ? "Plugin details" : "Plugin commands"}${stats}${progress} `, inner);
-				let actions = parent ? " ↑↓ Select  → Expand  ← Collapse  Enter Fill  q Back  / Search" : " q Close  / Search  ↑↓ j/k  Enter Details";
-				if (parent && inner < 64) actions = " → Expand  ← Fold  Enter Fill  q Back  / Search";
+				const heading = parent ? `${scope[0][0]} (${count})` : `Plugin commands${stats}`;
+				const title = truncateToWidth(` ${heading}${progress} `, inner);
+				let actions = parent ? " ↑↓ j/k Select  ←→ h/l Fold/Expand  Enter Fill  q Back  / Search" : " q Close  / Search  ↑↓ j/k  Enter Details";
+				if (parent && inner < 64) actions = " ↑↓ j/k  ←→ h/l  Enter Fill  q Back  / Search";
 				if (!parent && inner < 40) actions = " q Close  / Search  ↑↓ j/k Enter";
 				if (editing) actions = " Enter Keep  Esc Clear";
 				if (pending) actions = " Translating…  " + actions.trimStart();
