@@ -23,7 +23,7 @@ import (
 	"tailscale.com/util/dnsname"
 )
 
-var coreVersion = "0.1.0"
+var coreVersion = "0.0.1"
 
 const protocol = 1
 

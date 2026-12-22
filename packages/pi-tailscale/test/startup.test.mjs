@@ -107,6 +107,7 @@ test("install, update, refuse a busy daemon, and remove a local core from Pi RPC
 	assert.equal(untar.status, 0, untar.stderr);
 	const manifestPath = join(stage, "manifest.json");
 	const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+	const initialVersion = manifest.version;
 	manifest.version = "0.2.0";
 	await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 	const build = spawnSync("go", ["build", "-trimpath", "-ldflags=-s -w -X main.coreVersion=0.2.0", "-o", join(stage, "bin/pi-tailscale"), "."], {
@@ -121,10 +122,10 @@ test("install, update, refuse a busy daemon, and remove a local core from Pi RPC
 		await rm(home, { recursive: true, force: true });
 	});
 	first = spawnPi(home, pkg);
-	assert.match(await first.prompt(`/ts core install ${v1} ${await digest(v1)}`), /Core v0\.1\.0 installed/);
-	assert.match(await first.prompt("/ts core status"), /v0\.1\.0 · Tailscale v1\.106\.4/);
+	assert.ok((await first.prompt(`/ts core install ${v1} ${await digest(v1)}`)).includes(`Core v${initialVersion} installed`));
+	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} · Tailscale ${manifest.tailscale}`));
 	assert.match(await first.prompt(`/ts core install ${v1} ${"0".repeat(64)}`), /SHA-256 mismatch/);
-	assert.match(await first.prompt("/ts core status"), /v0\.1\.0/);
+	assert.ok((await first.prompt("/ts core status")).includes(`v${initialVersion} ·`));
 	second = spawnPi(home, pkg);
 	await second.prompt("/ts status");
 	await first.prompt("/ts status");

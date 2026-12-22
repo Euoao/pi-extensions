@@ -1,6 +1,6 @@
 {
   "name": "@euoao/pi-tailscale",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "license": "MIT",
   "description": "Route Pi requests through a shared userspace Tailscale exit node.",
   "repository": {
