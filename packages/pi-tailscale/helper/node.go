@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -14,9 +15,9 @@ import (
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/netx"
-	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
+	"tailscale.com/types/views"
 	"tailscale.com/util/dnsname"
 )
 
@@ -34,6 +35,9 @@ type status struct {
 	Ready   bool                 `json:"ready"`
 	Clients int                  `json:"clients"`
 	AuthURL string               `json:"authURL,omitempty"`
+	Subnets int                  `json:"subnets"`
+	Logs    []string             `json:"logs,omitempty"`
+	routes  []netip.Prefix
 }
 
 func (s status) available(id tailcfg.StableNodeID) bool {
@@ -51,6 +55,14 @@ func describe(st *ipnstate.Status, selected tailcfg.StableNodeID) status {
 		s.IP = st.TailscaleIPs[0].String()
 	}
 	for _, p := range st.Peer {
+		// A default route is not permission to access a private subnet.
+		if p.ID == selected && p.PrimaryRoutes != nil && p.AllowedIPs != nil {
+			for _, route := range p.PrimaryRoutes.All() {
+				if route.Bits() > 0 && views.SliceContains(*p.AllowedIPs, route) {
+					s.routes = append(s.routes, route)
+				}
+			}
+		}
 		if !p.ExitNodeOption || p.ID == "" {
 			continue
 		}
@@ -60,6 +72,7 @@ func describe(st *ipnstate.Status, selected tailcfg.StableNodeID) status {
 		}
 		s.Exits = append(s.Exits, exitNode{p.ID, name, p.Online && !p.Expired})
 	}
+	s.Subnets = len(s.routes)
 	exit := st.ExitNodeStatus
 	s.Ready = s.State == "Running" && exit != nil && exit.ID == selected && exit.Online && s.available(selected)
 	return s
@@ -83,7 +96,7 @@ func (n *node) start() error {
 
 func (n *node) apply(ctx context.Context, id tailcfg.StableNodeID) error {
 	_, err := n.client.EditPrefs(ctx, &ipn.MaskedPrefs{
-		Prefs:         ipn.Prefs{ExitNodeID: id, ShieldsUp: true},
+		Prefs:         ipn.Prefs{ExitNodeID: id, RouteAll: id != "", ShieldsUp: true},
 		ExitNodeIDSet: true, ShieldsUpSet: true, RouteAllSet: true,
 	})
 	return err
@@ -189,22 +202,29 @@ func (n *node) logout(ctx context.Context) error {
 	return n.client.Logout(ctx)
 }
 
-var errBlocked = errors.New("no usable Tailscale exit route")
+var errBlocked = errors.New("exit not ready or changed")
+var errNonPublic = errors.New("no approved subnet on selected exit")
 
-func (n *node) resolve(ctx context.Context, host string) []netip.Addr {
+func (n *node) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return []netip.Addr{ip}
+		return []netip.Addr{ip}, nil
 	}
 	name, err := dnsname.ToFQDN(host)
 	if err != nil || !n.server.Sys().DNSManager.Get().Resolver().HasConfiguredRouteFor(name) {
-		return nil
+		return nil, errors.New("DNS: no configured route")
 	}
-	// Query Tailscale directly: Server.LookupIP may retry on the host during route changes.
+	// Unlike Server.LookupIP, QueryDNS never retries via Pi's host resolver.
 	var ips []netip.Addr
+	failure := errors.New("DNS: no A or AAAA records")
 	for _, family := range []string{"A", "AAAA"} {
 		wire, _, err := n.client.QueryDNS(ctx, name.WithTrailingDot(), family)
 		var msg dnsmessage.Message
-		if err != nil || msg.Unpack(wire) != nil || msg.RCode != dnsmessage.RCodeSuccess {
+		if err != nil || msg.Unpack(wire) != nil || !msg.Response || msg.Truncated {
+			failure = errors.New("DNS: query failed or invalid response")
+			continue
+		}
+		if msg.RCode != dnsmessage.RCodeSuccess {
+			failure = fmt.Errorf("DNS: %s", msg.RCode)
 			continue
 		}
 		for _, rr := range msg.Answers {
@@ -216,10 +236,22 @@ func (n *node) resolve(ctx context.Context, host string) []netip.Addr {
 			}
 		}
 	}
-	return ips
+	if len(ips) == 0 {
+		return nil, failure
+	}
+	return ips, nil
 }
 
-func (n *node) dial(ctx context.Context, target string) (net.Conn, error) {
+func hasSubnetRoute(routes []netip.Prefix, ip netip.Addr) bool {
+	for _, route := range routes {
+		if route.Bits() > 0 && route.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (n *node) dial(ctx context.Context, target string, routes []netip.Prefix) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil || host == "" {
 		return nil, errBlocked
@@ -230,17 +262,36 @@ func (n *node) dial(ctx context.Context, target string) (net.Conn, error) {
 	}
 	d := n.server.Sys().Dialer.Get()
 	var targets []netip.AddrPort
-	for _, ip := range n.resolve(ctx, host) {
+	ips, err := n.resolve(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var denied netip.Addr
+	for _, ip := range ips {
 		ip = ip.Unmap()
-		if ip.Zone() == "" && ip.IsGlobalUnicast() && !ip.IsPrivate() && !tsaddr.IsTailscaleIP(ip) && d.UseNetstackForIP(ip) {
+		if ip.Zone() != "" || !ip.IsGlobalUnicast() {
+			continue
+		}
+		if ip.IsPrivate() && !hasSubnetRoute(routes, ip) {
+			denied = ip
+			continue
+		}
+		if d.UseNetstackForIP(ip) {
 			targets = append(targets, netip.AddrPortFrom(ip, uint16(p)))
 		}
 	}
 	if len(targets) == 0 {
-		return nil, errBlocked
+		if denied.IsValid() {
+			return nil, fmt.Errorf("route: %s: %w", denied, errNonPublic)
+		}
+		return nil, fmt.Errorf("route: %s: no usable netstack route", ips[0])
 	}
 	// Server.Dial can fall back to the host if the route disappears after lookup.
-	return netx.RaceDial(ctx, targets, func(ctx context.Context, _, addr string) (net.Conn, error) {
+	conn, err := netx.RaceDial(ctx, targets, func(ctx context.Context, _, addr string) (net.Conn, error) {
 		return d.NetstackDialTCP(ctx, netip.MustParseAddrPort(addr))
 	}, 300*time.Millisecond)
+	if err != nil {
+		return nil, fmt.Errorf("TCP: %s: %w", targets[0], err)
+	}
+	return conn, nil
 }

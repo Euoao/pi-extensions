@@ -6,7 +6,7 @@ import { Daemon, type Status } from "./src/daemon.ts";
 import { loginLink } from "./src/login.ts";
 import { route } from "./src/proxy.ts";
 
-const actions = ["login", "exit", "on", "off", "status", "ip", "logout"] as const;
+const actions = ["login", "exit", "on", "off", "status", "logs", "ip", "logout"] as const;
 // Only the opt-in survives a session replacement, not credentials or a disk preference.
 const enabledKey = Symbol.for("@euoao/pi-tailscale.enabled");
 const instance = globalThis as typeof globalThis & { [enabledKey]?: boolean };
@@ -24,6 +24,7 @@ function details(s: Status, enabled: boolean) {
 		`This Pi: ${enabled ? (s.ready ? "on" : "on (blocked)") : "off"}`,
 		`Shared node: ${s.state}${s.ip ? ` · ${s.ip}` : ""} · ${s.clients} Pi instance(s)`,
 		`Exit: ${label(s)}${s.exit && !s.ready ? " (unavailable)" : ""}`,
+		s.subnets === undefined ? "Old helper: rebuild and restart the shared daemon" : `Approved exit subnets: ${s.subnets}`,
 	].join("\n");
 }
 
@@ -149,6 +150,11 @@ export default function tailscale(pi: ExtensionAPI) {
 				switch (action) {
 					case "login": s = await login(ctx, s); break;
 					case "exit": s = await selectExit(ctx, s); break;
+					case "logs": {
+						if (s.subnets === undefined) throw new Error("Old helper: rebuild and restart the shared daemon");
+						const { logs } = await daemon.call("logs");
+						return ctx.ui.notify(logs?.map(displayName).join("\n") || "No recent tunnel attempts", "info");
+					}
 					case "on": case "status": break;
 					case "logout":
 						if (!await ctx.ui.confirm("Sign out the shared Tailscale node?",

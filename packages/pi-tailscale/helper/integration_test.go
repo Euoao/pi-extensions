@@ -15,10 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/net/netns"
 	"tailscale.com/net/tsaddr"
-	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration"
 	"tailscale.com/tstest/integration/testcontrol"
@@ -69,7 +70,6 @@ func testNetwork(t *testing.T, auth bool) *testcontrol.Server {
 	control := &testcontrol.Server{
 		DERPMap:   integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
 		AllOnline: true, RequireAuth: auth, MagicDNSDomain: "mock.ts.net", Logf: logger.Discard,
-		DNSConfig: &tailcfg.DNSConfig{Proxied: true, ExtraRecords: []tailcfg.DNSRecord{{Name: "model.example.com", Value: "203.0.113.42"}}},
 	}
 	control.HTTPTestServer = httptest.NewServer(control)
 	t.Cleanup(control.HTTPTestServer.Close)
@@ -114,6 +114,37 @@ func TestLoginAndRestart(t *testing.T) {
 	}
 }
 
+// Mock DNS on the receiving exit, not on Pi. The test binary never asks the OS resolver.
+func init() {
+	ipnlocal.RegisterPeerAPIHandler("/", func(h ipnlocal.PeerAPIHandler, w http.ResponseWriter, r *http.Request) {
+		var msg dnsmessage.Message
+		if r.URL.Path != "/dns-query" || msg.Unpack(must.Get(io.ReadAll(r.Body))) != nil || len(msg.Questions) != 1 {
+			http.Error(w, "bad DNS request", 400)
+			return
+		}
+		q := msg.Questions[0]
+		msg.Response, msg.RecursionAvailable = true, true
+		var ip [4]byte
+		switch q.Name.String() {
+		case "model.example.com.":
+			ip = [4]byte{203, 0, 113, 42}
+		case "private.example.com.":
+			ip = [4]byte{10, 1, 0, 9}
+		case "office.example.com.":
+			if h.Self().Hostinfo().Hostname() == "london" {
+				ip = [4]byte{10, 242, 0, 9}
+			}
+		}
+		if ip == [4]byte{} {
+			msg.RCode = dnsmessage.RCodeNameError
+		} else if q.Type == dnsmessage.TypeA {
+			msg.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class}, Body: &dnsmessage.AResource{A: ip}}}
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(must.Get(msg.Pack()))
+	})
+}
+
 func TestPiExit(t *testing.T) {
 	if _, err := exec.LookPath("pi"); err != nil {
 		t.Skip("requires Pi CLI")
@@ -131,14 +162,24 @@ func TestPiExit(t *testing.T) {
 		st := must.Get(exit.Up(ctx))
 		addr := model(t, name).Listener.Addr().String()
 		exit.RegisterFallbackTCPHandler(func(src, dst netip.AddrPort) (func(net.Conn), bool) {
-			if dst.String() != "203.0.113.42:443" || !tsaddr.IsTailscaleIP(src.Addr()) {
+			if !tsaddr.IsTailscaleIP(src.Addr()) {
 				return nil, true
 			}
-			return func(c net.Conn) { relay(c, addr) }, true
+			if dst.String() == "203.0.113.42:443" || (name == "london" && dst.String() == "10.242.0.9:443") {
+				return func(c net.Conn) { relay(c, addr) }, true
+			}
+			return nil, true
 		})
 		lc := must.Get(exit.LocalClient())
-		must.Get(lc.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{AdvertiseRoutes: tsaddr.ExitRoutes()}, AdvertiseRoutesSet: true}))
-		control.SetSubnetRoutes(st.Self.PublicKey, tsaddr.ExitRoutes())
+		routes := tsaddr.ExitRoutes()
+		if name == "tokyo" {
+			// A different exit's subnet must not authorize private.example.com via London.
+			routes = append(routes, netip.MustParsePrefix("10.1.0.0/24"))
+		} else {
+			routes = append(routes, netip.MustParsePrefix("10.242.0.0/16"))
+		}
+		must.Get(lc.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{AdvertiseRoutes: routes}, AdvertiseRoutesSet: true}))
+		control.SetSubnetRoutes(st.Self.PublicKey, routes)
 	}
 	n := &node{server: start("pi-agent")}
 	must.Get(n.server.Up(ctx))

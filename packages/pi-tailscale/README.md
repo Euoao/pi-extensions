@@ -31,24 +31,31 @@ Open another Pi process with the same extension and run `/ts on` to use the same
 | --- | --- | --- |
 | `/ts` | This process | Open the menu. |
 | `/ts status` | Both | Show this process's routing, node state, Tailscale IP, exit and connected Pi count (including instances with routing off). |
+| `/ts logs` | Shared | Last 10 tunnel attempts (UTC, exit ID, host, outcome and duration). In memory only, cleared on logout or daemon exit. No request paths, headers, bodies or login links. |
 | `/ts login` | Shared | Sign in the embedded Tailscale device. Never paste the login URL into the conversation. |
-| `/ts exit` | Shared | Switch the exit after confirmation. **Closes active proxied connections**, including other instances' streams. |
+| `/ts exit` | Shared | Confirm to switch or clear the exit. Clearing the exit also closes active tunnels and blocks new tunneled requests until an exit is selected again or this Pi instance uses `/ts off`. |
 | `/ts on` | This process | Route new requests. If not ready, block them instead of using the previous route. |
 | `/ts off` | This process | Restore Pi's original network behavior, including any prior proxy. Works without the daemon. |
 | `/ts ip` | This process | Check public IP while routing is on. |
 | `/ts logout` | Shared | Confirm to sign out and forget the exit. Instances with routing on stay blocked until setup is complete or they use `/ts off`. |
 
-Use the commands in interactive Pi or an RPC client that supports extension dialogs. The switch survives `/reload` and `/new` in the same process, not quitting Pi. The footer refreshes every five seconds. `TS: blocked` means check `/ts status`, login and the selected exit. `/ts status` also retries starting a missing daemon. Exit status is not an Internet connectivity probe.
+Use the commands in interactive Pi or an RPC client that supports extension dialogs. Routing survives `/reload` and `/new` in the same process, not quitting Pi. The footer refreshes every five seconds. `TS: blocked` means check `/ts status`, login and the selected exit. `/ts status` also retries starting a missing daemon. Exit status is not an Internet connectivity probe.
+
+## When only exit B can reach the model
+
+Run Pi on A and select B as the exit. B must also advertise an approved subnet covering the model IP. For example, `10.242.0.0/16` already covers `10.242.0.9`; no extra `/32` is needed. Check that your tailnet permits `pi-agent` to use the model port. Keep the hostname in the URL for TLS verification.
+
+On A, check the selected exit's subnet count with `/ts status`. If it says `Old helper`, rebuild, close every Pi sharing that agent directory, wait 60 seconds and restart. Send a model request, then check `/ts logs`: `DNS:` means resolution failed, `route:` means the route was unavailable, `TCP:` means the connection failed. `TCP connected` does not imply TLS or API success. Redact internal hostnames and IPs before sharing logs.
 
 ## What gets routed
 
-- The extension temporarily wraps the Pi CLI's global `fetch` and `WebSocket`. It tunnels new connections over a user-private Unix socket using HTTP CONNECT. TLS stays end to end. The helper uses Tailscale DNS and dials only through the userspace network stack. An unavailable exit, missing DNS route or failed tunnel is not retried over the host connection.
-- This includes other extensions using those globals, not just chat. While enabled, the tunnel takes precedence over `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` for these calls. Loopback, private and Tailscale destinations are **not** a direct-connection exception; they are rejected. Use `/ts off` for a local or private model endpoint.
+- The extension temporarily wraps the Pi CLI's global `fetch` and `WebSocket`. It tunnels new connections over a user-private Unix socket using HTTP CONNECT. TLS stays end to end. The helper uses Tailscale DNS and dials pinned IPs only through the userspace network stack. Private IPs require an approved, active non-default subnet route on the selected exit. Another peer's route does not count. An unavailable exit, DNS error or failed tunnel never falls through to a direct connection.
+- This includes other extensions using those globals, not just chat. While enabled, new requests use the tunnel even if `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` is configured. The embedded node accepts tailnet subnets while an exit is selected. More specific routes take precedence over the default exit. Loopback is always rejected inside the tunnel. A tailnet peer is reachable only when Tailscale has a route for it and the tailnet ACL permits the connection.
 - This is **not a system VPN or a sandbox**. It does not force shell commands, external MCP processes, custom network stacks, previously captured APIs, requests made before activation or the helper's control traffic through the tunnel. Don't rely on it to cover arbitrary code. Use only trusted exits and extensions.
 
 ## State and removal
 
-The first session starts the helper. On a fresh installation it waits for `/ts login` before starting Tailscale. The last control connection closing starts a 60-second idle timeout. The next launch reuses the device and saved exit. Different `--agent-dir` paths have separate identities.
+The first session starts the helper. On a fresh installation it waits for `/ts login` before starting Tailscale. The last control connection closing starts a 60-second idle timeout. The next launch reuses the device and saved exit. A cleared exit remains clear after restart. Different `--agent-dir` paths have separate identities.
 
 `<agent-dir>/pi-tailscale/` (default `~/.pi/agent/pi-tailscale/`) must be owned by you with mode `0700`. It contains `daemon.sock` and sensitive Tailscale state including device keys. Other processes running as you can access them. Do not share or commit this directory. For Unix socket paths over 107 bytes, use a shorter agent directory.
 

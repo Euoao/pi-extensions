@@ -13,7 +13,11 @@ const reload = join(home, "reload.ts");
 await writeFile(reload, `export default pi => pi.registerCommand("test-reload", { handler: (_, ctx) => ctx.reload() });`, { flag: "wx" });
 await writeFile(join(home, "settings.json"), JSON.stringify({ retry: { enabled: false }, cacheWarming: "off" }), { flag: "wx" });
 await writeFile(join(home, "models.json"), JSON.stringify({
-	providers: { example: { baseUrl: "https://model.example.com/v1", apiKey: "dummy", api: "openai-responses", models: [{ id: "mock" }] } },
+	providers: {
+		example: { baseUrl: "https://model.example.com/v1", apiKey: "dummy", api: "openai-responses", models: [{ id: "mock" }] },
+		intranet: { baseUrl: "https://office.example.com/v1", apiKey: "dummy", api: "openai-responses", models: [{ id: "mock" }] },
+		private: { baseUrl: "https://private.example.com/v1", apiKey: "dummy", api: "openai-responses", models: [{ id: "mock" }] },
+	},
 }), { flag: "wx" });
 
 function start() {
@@ -35,7 +39,9 @@ function start() {
 	const stream = events();
 	async function prompt(message, exit, confirmed = true) {
 		const newSession = message === "new_session";
-		send(newSession ? { type: "new_session" } : { type: "prompt", message });
+		const model = message === "set_model";
+		if (model) send({ type: "set_model", provider: exit, modelId: "mock" });
+		else send(newSession ? { type: "new_session" } : { type: "prompt", message });
 		let result = "";
 		let asked = false;
 		for (;;) {
@@ -58,6 +64,7 @@ function start() {
 			}
 			if (e.type === "response") {
 				assert.ok(e.success, e.error);
+				if (model) return assert.equal(e.data.provider, exit);
 				if (newSession) return assert.equal(e.data.cancelled, false);
 				if (message.startsWith("/")) {
 					assert.equal(e.data.disposition, "handled");
@@ -104,12 +111,29 @@ try {
 	await a.prompt("new_session");
 	assert.match(await a.prompt("/ts status"), /This Pi: on\n.*2 Pi instance/);
 	assert.equal(await a.prompt("after session replacement"), "london");
+	await a.prompt("set_model", "intranet");
+	assert.match(await a.prompt("/ts status"), /Approved exit subnets: 1/);
+	assert.equal(await a.prompt("London DNS and approved /16"), "london");
+	await b.prompt("/ts exit", "tokyo");
+	assert.match(await a.prompt("no office DNS on Tokyo"), /Proxy response \(502\)/);
+	await b.prompt("/ts exit", "london");
+	assert.equal(await a.prompt("back on the office exit"), "london");
+	await a.prompt("set_model", "private");
+	assert.match(await a.prompt("private rejected"), /Proxy response \(403\)/);
+	const logs = await a.prompt("/ts logs");
+	assert.match(logs, /office\.example\.com TCP connected: 10\.242\.0\.9:443/);
+	assert.match(logs, /office\.example\.com DNS: RCodeNameError/);
+	assert.match(logs, /private\.example\.com route: 10\.1\.0\.9: no approved subnet/);
+	assert.doesNotMatch(logs, /dummy|private rejected|\/v1\/|Bearer/);
+	assert.ok(logs.split("\n").length <= 10);
+	await a.prompt("set_model", "example");
 	await a.prompt("/ts off");
 	assert.equal(await a.prompt("restore"), "original");
 	assert.equal(await b.prompt("still routed"), "london");
 	await a.prompt("/ts logout", undefined, false);
 	assert.equal(await b.prompt("still signed in"), "london");
 	await a.prompt("/ts logout");
+	assert.match(await a.prompt("/ts logs"), /No recent tunnel attempts/);
 	assert.match(await b.prompt("blocked again"), /error|failed/i);
 } finally {
 	await Promise.all([a.close(), b.close()]);

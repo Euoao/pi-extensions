@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
+	"tailscale.com/util/dnsname"
 )
 
 func main() {
@@ -90,6 +93,7 @@ type daemon struct {
 	clients map[net.Conn]bool
 	tunnels map[net.Conn]bool
 	epoch   int
+	logs    []string
 }
 
 func serve(ctx context.Context, ln net.Listener, n *node, idle time.Duration) error {
@@ -166,6 +170,9 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.clients[ctx.Value(connKey{}).(net.Conn)] = true
+	if path == "/logs" {
+		return status{Logs: slices.Clone(d.logs)}, nil
+	}
 	s, err := d.node.snapshot(ctx, path == "/login")
 	if err != nil || !s.Ready {
 		d.invalidate()
@@ -188,6 +195,7 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 		err = d.node.selectExit(ctx, id)
 	case "/logout":
 		d.invalidate()
+		d.logs = nil
 		err = d.node.logout(ctx)
 	default:
 		return status{}, errors.New("unknown command")
@@ -199,36 +207,64 @@ func (d *daemon) control(ctx context.Context, path string, id tailcfg.StableNode
 	return s, err
 }
 
+// Only log CONNECT metadata, never full request URIs, headers or login URLs. Caller holds d.mu.
+func (d *daemon) record(start time.Time, exit tailcfg.StableNodeID, target string, conn net.Conn, err error) {
+	host, _, _ := net.SplitHostPort(target)
+	if dnsname.ValidHostname(host) != nil && net.ParseIP(host) == nil {
+		host = "invalid-host"
+	}
+	result := fmt.Sprint(err)
+	if conn != nil {
+		result = "TCP connected: " + conn.RemoteAddr().String()
+	}
+	if len(d.logs) == 10 {
+		d.logs = d.logs[1:]
+	}
+	d.logs = append(d.logs, fmt.Sprintf("%s exit=%s %s %s (%dms)", start.UTC().Format(time.RFC3339), exit, host, result, time.Since(start).Milliseconds()))
+}
+
 func (d *daemon) open(ctx context.Context, target string) (net.Conn, error) {
+	start := time.Now()
 	d.mu.Lock()
 	s, err := d.node.snapshot(ctx, false)
 	if err != nil || !s.Ready {
 		d.invalidate()
+		d.record(start, s.Exit, target, nil, errBlocked)
 		d.mu.Unlock()
 		return nil, errBlocked
 	}
 	epoch := d.epoch
 	d.mu.Unlock()
-	conn, err := d.node.dial(ctx, target)
-	if err != nil {
-		return nil, err
-	}
+	conn, err := d.node.dial(ctx, target, s.routes)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// Selection or authorization may have changed during DNS and the TCP handshake.
-	s, err = d.node.snapshot(ctx, false)
-	if err != nil || !s.Ready || epoch != d.epoch {
-		conn.Close()
+	// Don't repopulate logs after logout, or reuse a connection after an exit change.
+	if epoch != d.epoch {
+		if conn != nil {
+			conn.Close()
+		}
 		return nil, errBlocked
 	}
-	d.tunnels[conn] = true
-	return conn, nil
+	if err == nil {
+		if current, e := d.node.snapshot(ctx, false); e != nil || !current.Ready {
+			conn.Close()
+			conn, err = nil, errBlocked
+		} else {
+			d.tunnels[conn] = true
+		}
+	}
+	d.record(start, s.Exit, target, conn, err)
+	return conn, err
 }
 
 func (d *daemon) connect(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	out, err := d.open(ctx, r.RequestURI)
+	if errors.Is(err, errNonPublic) {
+		http.Error(w, "Private target requires an approved subnet route on the selected exit", http.StatusForbidden)
+		return
+	}
 	if err != nil {
-		http.Error(w, "Tailscale exit unavailable", http.StatusBadGateway)
+		http.Error(w, "Tailscale exit dial failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer func() {

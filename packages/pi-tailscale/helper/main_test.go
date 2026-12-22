@@ -7,14 +7,40 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/types/key"
 )
+
+func TestSubnetRouteExcludesExitDefaultRoutes(t *testing.T) {
+	ip := netip.MustParseAddr("10.242.0.9")
+	if hasSubnetRoute([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, ip) {
+		t.Fatal("a private IP must not be treated as an explicit subnet route behind an exit node")
+	}
+	if !hasSubnetRoute([]netip.Prefix{netip.MustParsePrefix("10.242.0.0/24")}, ip) {
+		t.Fatal("failed to recognize the selected tailnet subnet route")
+	}
+	if hasSubnetRoute([]netip.Prefix{netip.MustParsePrefix("10.242.0.0/25")}, netip.MustParseAddr("10.242.1.9")) {
+		t.Fatal("accepted an IP outside the approved subnet")
+	}
+}
+
+func TestTunnelLog(t *testing.T) {
+	var d daemon
+	for i := range 12 {
+		d.record(time.Now(), "exit", fmt.Sprintf("host%d.example:443", i), nil, errBlocked)
+	}
+	d.record(time.Now(), "exit", "user:secret@host:443", nil, errBlocked)
+	if len(d.logs) != 10 || !strings.Contains(d.logs[0], "host3.example") || strings.Contains(d.logs[9], "secret") {
+		t.Fatalf("unexpected tunnel log: %v", d.logs)
+	}
+}
 
 func TestExitReadiness(t *testing.T) {
 	peer := &ipnstate.PeerStatus{ID: "a", DNSName: "tokyo.example.ts.net.", ExitNodeOption: true, Online: true}
