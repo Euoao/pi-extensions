@@ -2,7 +2,7 @@
 
 [English](./README.md) · **简体中文**
 
-让 Pi 支持的 HTTP 请求走 Tailscale 出口，不改系统路由。使用同一个 agent 目录的 Pi 进程共用一台设备（`pi-agent`）、一个登录身份和一个出口。**每个新启动的 Pi 进程默认关闭代理。**
+让 Pi 支持的 HTTP 请求走 Tailscale 出口，不改系统路由。使用同一个 agent 目录的 Pi 进程共用一台设备、一个登录身份和一个出口。插件用运行 Pi 的机器的短主机名注册为 `pi-<hostname>`（例如 `pi-laptop`），取不到可用名称时回退为 `pi-agent`。重名时 Tailscale 可能添加数字后缀。**每个新启动的 Pi 进程默认关闭代理。**
 
 ## 本地试用
 
@@ -18,7 +18,7 @@ pi -e "$PWD/packages/pi-tailscale"
 
 若要长期使用，把最后一条换成 `pi install "$PWD/packages/pi-tailscale"`，保留本地仓库，已打开的 Pi 执行 `/reload`。
 
-1. `/ts login`：用浏览器打开显示的链接，完成登录后回到 Pi 确认。若显示 `NeedsMachineAuth`，请管理员批准 `pi-agent` 设备。
+1. `/ts login`：用浏览器打开显示的链接，完成登录后回到 Pi 确认。若显示 `NeedsMachineAuth`，请管理员批准对应的 `pi-<hostname>` 设备。
 2. `/ts exit`：选择在线出口，确认切换。
 3. `/ts on`：仅开启当前 Pi 进程的代理。看到 `TS: <节点名>` 后再发送请求。
 4. `/ts ip`：可选，通过出口查询公网 IP。只有主动执行此命令才会为此访问 `https://api.ipify.org`。
@@ -43,7 +43,7 @@ pi -e "$PWD/packages/pi-tailscale"
 
 ## 只有出口 B 能访问模型时
 
-在 A 上运行 Pi，选择 B 作为出口。B 还需发布覆盖目标 IP 的已批准子网路由。例如 `10.242.0.0/16` 已覆盖 `10.242.0.9`，无需再加 `/32`。确认 Tailnet 允许插件的 `pi-agent` 访问目标端口；模型 URL 保留域名以便 TLS 验证。
+在 A 上运行 Pi，选择 B 作为出口。B 还需发布覆盖目标 IP 的已批准子网路由。例如 `10.242.0.0/16` 已覆盖 `10.242.0.9`，无需再加 `/32`。确认 Tailnet 允许 A 上的插件节点访问目标端口；模型 URL 保留域名以便 TLS 验证。
 
 在 A 上执行 `/ts status` 查看当前出口的子网数量。若显示 `Old helper`，请重新构建，关闭所有共用该目录的 Pi，等待 60 秒后重启。发送一次模型请求后查看 `/ts logs`：`DNS:` 表示解析失败，`route:` 表示路由不可用，`TCP:` 表示建连失败。`TCP connected` 仅表示隧道已连通，不代表 TLS 或 API 请求成功。日志可能含内部域名和 IP，分享前请脱敏。
 

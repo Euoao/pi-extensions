@@ -2,7 +2,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-Route Pi's supported HTTP requests through a Tailscale exit node without changing system routes. Pi processes using the same agent directory share one device (`pi-agent`), one login and one exit. **Routing starts off in each new Pi process.**
+Route Pi's supported HTTP requests through a Tailscale exit node without changing system routes. Pi processes using the same agent directory share one device, one login and one exit. The device registers as `pi-<hostname>` using the Pi host's short name (e.g. `pi-laptop`), falling back to `pi-agent` if unavailable. Tailscale may append a number to resolve name conflicts. **Routing starts off in each new Pi process.**
 
 ## Try it locally
 
@@ -18,7 +18,7 @@ pi -e "$PWD/packages/pi-tailscale"
 
 For a persistent local install use `pi install "$PWD/packages/pi-tailscale"` instead of `pi -e ...`. Keep the checkout in place. Use `/reload` in an existing session.
 
-1. `/ts login` — open the displayed link in a browser. Complete sign-in, then confirm in Pi. If you see `NeedsMachineAuth`, ask your admin to approve `pi-agent`.
+1. `/ts login` — open the displayed link in a browser. Complete sign-in, then confirm in Pi. If you see `NeedsMachineAuth`, ask your admin to approve the corresponding `pi-<hostname>` device.
 2. `/ts exit` — choose an online exit and confirm the shared change.
 3. `/ts on` — enable routing in this process. Wait for `TS: <name>` before sending a prompt.
 4. `/ts ip` — optionally check the public IP through the selected exit. Only this command contacts `https://api.ipify.org` for an IP check.
@@ -43,7 +43,7 @@ Use the commands in interactive Pi or an RPC client that supports extension dial
 
 ## When only exit B can reach the model
 
-Run Pi on A and select B as the exit. B must also advertise an approved subnet covering the model IP. For example, `10.242.0.0/16` already covers `10.242.0.9`; no extra `/32` is needed. Check that your tailnet permits `pi-agent` to use the model port. Keep the hostname in the URL for TLS verification.
+Run Pi on A and select B as the exit. B must also advertise an approved subnet covering the model IP. For example, `10.242.0.0/16` already covers `10.242.0.9`; no extra `/32` is needed. Check that your tailnet permits the Pi device on A to use the model port. Keep the hostname in the URL for TLS verification.
 
 On A, check the selected exit's subnet count with `/ts status`. If it says `Old helper`, rebuild, close every Pi sharing that agent directory, wait 60 seconds and restart. Send a model request, then check `/ts logs`: `DNS:` means resolution failed, `route:` means the route was unavailable, `TCP:` means the connection failed. `TCP connected` does not imply TLS or API success. Redact internal hostnames and IPs before sharing logs.
 

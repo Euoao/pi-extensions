@@ -18,6 +18,18 @@ import (
 	"tailscale.com/types/key"
 )
 
+func TestNodeHostname(t *testing.T) {
+	for host, want := range map[string]string{
+		"drl-dz001250":          "pi-drl-dz001250",
+		"":                      "pi-agent",
+		strings.Repeat("a", 63): "pi-" + strings.Repeat("a", 60),
+	} {
+		if got := nodeHostname(host); got != want {
+			t.Errorf("nodeHostname(%q) = %q, want %q", host, got, want)
+		}
+	}
+}
+
 func TestSubnetRouteExcludesExitDefaultRoutes(t *testing.T) {
 	ip := netip.MustParseAddr("10.242.0.9")
 	if hasSubnetRoute([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, ip) {

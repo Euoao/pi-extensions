@@ -81,13 +81,13 @@ func TestLoginAndRestart(t *testing.T) {
 	defer cancel()
 	control := testNetwork(t, true)
 	dir := t.TempDir()
-	start := func() *node {
-		n := &node{server: &tsnet.Server{Dir: dir, Hostname: "pi-agent", ControlURL: control.HTTPTestServer.URL, UserLogf: logger.Discard}}
+	start := func(hostname string) *node {
+		n := &node{server: &tsnet.Server{Dir: dir, Hostname: hostname, ControlURL: control.HTTPTestServer.URL, UserLogf: logger.Discard}}
 		t.Cleanup(func() { n.server.Close() })
 		must.Do(n.start())
 		return n
 	}
-	n := start()
+	n := start("pi-agent") // Existing identity from before host-based naming.
 	login := func() {
 		t.Helper()
 		s := must.Get(n.snapshot(ctx, true))
@@ -101,8 +101,11 @@ func TestLoginAndRestart(t *testing.T) {
 	id := n.self
 	must.Do(n.server.Store.WriteState(exitKey(id), []byte("offline-exit")))
 	must.Do(n.server.Close())
-	n = start()
+	n = start(nodeHostname("Work_PC.example.com"))
 	must.Get(n.server.Up(ctx))
+	if got := must.Get(n.client.GetPrefs(ctx)).Hostname; got != "pi-work-pc" {
+		t.Fatalf("hostname after restart: %q", got)
+	}
 	s := must.Get(n.snapshot(ctx, false))
 	if id == "" || n.self != id || s.Exit != "offline-exit" || s.Ready {
 		t.Fatalf("did not restore the same identity with its unavailable exit: %+v", s)
@@ -181,7 +184,7 @@ func TestPiExit(t *testing.T) {
 		must.Get(lc.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{AdvertiseRoutes: routes}, AdvertiseRoutesSet: true}))
 		control.SetSubnetRoutes(st.Self.PublicKey, routes)
 	}
-	n := &node{server: start("pi-agent")}
+	n := &node{server: start(nodeHostname("laptop"))}
 	must.Get(n.server.Up(ctx))
 	if err := n.start(); err != nil {
 		t.Fatal(err)

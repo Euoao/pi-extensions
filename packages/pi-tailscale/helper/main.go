@@ -34,6 +34,15 @@ func main() {
 	}
 }
 
+func nodeHostname(host string) string {
+	// Keep the local DNS suffix out of the name advertised to the tailnet.
+	name := dnsname.SanitizeLabel("pi-" + dnsname.FirstLabel(host))
+	if name == "pi" {
+		return "pi-agent"
+	}
+	return name
+}
+
 func run(ctx context.Context, dir string, idle time.Duration) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -68,7 +77,8 @@ func run(ctx context.Context, dir string, idle time.Duration) error {
 	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
-	n := &node{server: &tsnet.Server{Dir: dir, Hostname: "pi-agent", UserLogf: logger.Discard}}
+	host, _ := os.Hostname()
+	n := &node{server: &tsnet.Server{Dir: dir, Hostname: nodeHostname(host), UserLogf: logger.Discard}}
 	defer func() {
 		if n.client != nil {
 			n.server.Close()
