@@ -34,7 +34,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 2 {
-		log.Fatal("usage: pi-tailscale <private-state-directory>")
+		log.Fatal("usage: pi-tailnet <private-state-directory>")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

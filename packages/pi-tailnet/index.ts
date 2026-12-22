@@ -9,7 +9,7 @@ import { loginLink } from "./src/login.ts";
 import { intercept, route } from "./src/proxy.ts";
 
 // Only the opt-in survives a session replacement, not credentials or a disk preference.
-const enabledKey = Symbol.for("@euoao/pi-tailscale.enabled");
+const enabledKey = Symbol.for("@euoao/pi-tailnet.enabled");
 const instance = globalThis as typeof globalThis & { [enabledKey]?: boolean };
 
 function details(s: Status, enabled: boolean) {
@@ -23,7 +23,7 @@ function details(s: Status, enabled: boolean) {
 	].join("\n");
 }
 
-export default function tailscale(pi: ExtensionAPI) {
+export default function tailnet(pi: ExtensionAPI) {
 	let daemon: Daemon;
 	let restore: ReturnType<typeof route> | undefined;
 	let poll: NodeJS.Timeout | undefined;
@@ -33,7 +33,7 @@ export default function tailscale(pi: ExtensionAPI) {
 
 	function footer(ctx: ExtensionContext, s?: Status) {
 		const text = !restore ? undefined : s?.ready ? `TS: ${label(s)}` : "TS: blocked";
-		if (text !== lastStatus && ctx.hasUI) ctx.ui.setStatus("pi-tailscale", text);
+		if (text !== lastStatus && ctx.hasUI) ctx.ui.setStatus("pi-tailnet", text);
 		lastStatus = text;
 	}
 
@@ -120,7 +120,7 @@ export default function tailscale(pi: ExtensionAPI) {
 		if (s.state !== "Running") throw new Error("Sign in with /ts login first");
 		const rows = deviceRows(s.exits, s.exit);
 		rows.unshift({ id: "", label: `${s.exit ? "○" : "✓"} None`, value: "Clear exit", help: "Routing stays blocked until a new exit is ready or you use /ts off." });
-		const choice = await choose(ctx, "Tailscale  /  Exit node", `${s.exits.filter(e => e.online).length} online · shared by ${s.clients} Pi client(s)`, rows, { search: true, selected: s.exit });
+		const choice = await choose(ctx, "Pi Tailnet  /  Exit node", `${s.exits.filter(e => e.online).length} online · shared by ${s.clients} Pi client(s)`, rows, { search: true, selected: s.exit });
 		if (choice === undefined) return s;
 		if (choice === "") {
 			if (!s.exit) return s;
@@ -148,7 +148,7 @@ export default function tailscale(pi: ExtensionAPI) {
 			subtitle = clean((error as Error).message);
 		}
 		footer(ctx, s);
-		const title = `Tailscale  /  ${s?.tailnet ? clean(s.tailnet) : s?.state ?? "Setup"}`;
+		const title = `Pi Tailnet  /  ${s?.tailnet ? clean(s.tailnet) : s?.state ?? "Setup"}`;
 		const rows = homeRows(s, !!restore);
 		return choose(ctx, title, subtitle, rows, { selected: selected ?? (s?.state === "Running" && !s.exit ? "exit" : undefined) });
 	}
@@ -156,7 +156,7 @@ export default function tailscale(pi: ExtensionAPI) {
 	async function configure(ctx: ExtensionCommandContext, s: Status, arg: string) {
 		if (s.state !== "Running") throw new Error("Sign in with /ts login first");
 		if (!s.settings) throw new Error("Update the runtime with /ts core for network settings");
-		const choice = arg || await choose(ctx, "Tailscale  /  Network settings", `Shared by ${s.clients} Pi client(s)`, settingRows(s));
+		const choice = arg || await choose(ctx, "Pi Tailnet  /  Network settings", `Shared by ${s.clients} Pi client(s)`, settingRows(s));
 		if (!choice) return s;
 		const [key, value, extra] = choice.split(/\s+/);
 		if (!Object.hasOwn(preferences, key) || extra || (value && value !== "on" && value !== "off")) {
@@ -173,11 +173,11 @@ export default function tailscale(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("ts", {
-		description: "Open Tailscale · routing, devices, exit node and settings",
+		description: "Open Pi Tailnet · routing, devices, exit node and settings",
 		getArgumentCompletions: completions,
 		async handler(args, ctx) {
 			if (!ctx.hasUI) throw new Error("/ts requires interactive Pi or RPC");
-			if (busy) return ctx.ui.notify("Tailscale is busy. Try again.", "warning");
+			if (busy) return ctx.ui.notify("Pi Tailnet is busy. Try again.", "warning");
 			busy = true;
 			try {
 				const direct = args.trim();
@@ -217,7 +217,7 @@ export default function tailscale(pi: ExtensionAPI) {
 					const { devices = [] } = await daemon.call("devices");
 					const rows = deviceRows(devices, s.exit);
 					if (ctx.mode !== "tui") return ctx.ui.notify(rows.map(r => `${r.label} · ${r.value}`).join("\n") || "No online devices", "info");
-					await choose(ctx, "Tailscale  /  Online devices", `${rows.length} online · ✓ selected exit`, rows, { search: true, browse: true });
+					await choose(ctx, "Pi Tailnet  /  Online devices", `${rows.length} online · ✓ selected exit`, rows, { search: true, browse: true });
 					return;
 				}
 				case "exit": s = await selectExit(ctx, s); break;

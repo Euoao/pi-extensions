@@ -1,4 +1,4 @@
-# Tailscale for Pi
+# Pi Tailnet
 
 [English](./README.md) · **简体中文**
 
@@ -11,7 +11,7 @@
 **1. 在终端安装插件。**
 
 ```sh
-pi install npm:@euoao/pi-tailscale
+pi install npm:@euoao/pi-tailnet
 ```
 
 启动 Pi，或在已打开的会话里运行 `/reload`。安装插件**不会**自动下载或启动网络内核。
@@ -83,28 +83,28 @@ pi install npm:@euoao/pi-tailscale
 
 ### 离线安装内核
 
-从 [GitHub Releases](https://github.com/Euoao/pi-extensions/releases) 中选择标签形如 **`pi-tailscale-runtime-v…`** 的稳定版本，下载 `pi-tailscale-runtime-linux-amd64.tar.gz` 和对应的 `.sha256` 文件。在下载目录中校验：
+从 [GitHub Releases](https://github.com/Euoao/pi-extensions/releases) 中选择标签形如 **`pi-tailnet-runtime-v…`** 的稳定版本，下载 `pi-tailnet-runtime-linux-amd64.tar.gz` 和对应的 `.sha256` 文件。在下载目录中校验：
 
 ```sh
-sha256sum -c pi-tailscale-runtime-linux-amd64.tar.gz.sha256
+sha256sum -c pi-tailnet-runtime-linux-amd64.tar.gz.sha256
 ```
 
 无需解压。若归档在 Pi 当前工作目录中，可直接在 Pi 里执行以下命令；否则请替换为实际路径。仅在信任文件来源时确认安装。
 
 ```text
-/ts core install ./pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core install ./pi-tailnet-runtime-linux-amd64.tar.gz
 /ts core status
 ```
 
 ## 更新与卸载
 
-- **更新插件：** 在终端执行 `pi update npm:@euoao/pi-tailscale`，然后在 Pi 中运行 `/reload`。若更新后内核缺失，重新执行 `/ts core install` 即可，设备状态单独保存。
+- **更新插件：** 在终端执行 `pi update npm:@euoao/pi-tailnet`，然后在 Pi 中运行 `/reload`。若更新后内核缺失，重新执行 `/ts core install` 即可，设备状态单独保存。
 - **更新内核：** 用 `/ts core check` 检查版本，`/ts core update` 手动更新。在线安装会校验 GitHub 资产的 SHA-256。更新不允许降级，新内核启动检查失败会恢复旧版。操作前请关闭代理、其他客户端和活动隧道。
 - **仅卸载内核：** `/ts core remove` 保留设备密钥和出口选择。
-- **卸载插件：** 如需撤销共享登录，先运行 `/ts logout`。关闭 Pi 实例后，在终端运行 `pi remove npm:@euoao/pi-tailscale`。卸载会移除插件的 `.runtime/` 目录，不会删除设备状态。
+- **卸载插件：** 如需撤销共享登录，先运行 `/ts logout`。关闭 Pi 实例后，在终端运行 `pi remove npm:@euoao/pi-tailnet`。卸载会移除插件的 `.runtime/` 目录，不会删除设备状态。
 
 ### 隐私与本地数据
 
 请勿分享登录链接。日志只保存在内存中，注销或内核退出时清空。日志不记录请求路径、请求头、正文或登录链接，但可能含内网域名和 IP，分享前请脱敏。
 
-`<agent-dir>/pi-tailscale/`（默认 `~/.pi/agent/pi-tailscale/`）包含设备密钥和 `daemon.sock`。目录必须归当前用户所有，权限为 `0700`。同一系统账号下的其他进程也能访问，切勿分享或提交该目录。如果套接字路径超过 107 字节，请使用更短的 agent 目录。
+新安装使用 `<agent-dir>/pi-tailnet/`（默认 `~/.pi/agent/pi-tailnet/`）。如果只有预发布版的 `pi-tailscale/` 目录，插件会继续使用它。该目录包含设备密钥和 `daemon.sock`。目录必须归当前用户所有，权限为 `0700`。同一系统账号下的其他进程也能访问，切勿分享或提交该目录。如果套接字路径超过 107 字节，请使用更短的 agent 目录。

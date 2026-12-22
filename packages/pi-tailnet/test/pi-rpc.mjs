@@ -17,7 +17,7 @@ const dir = join(extension, ".runtime/core-test01");
 await mkdir(join(dir, "node_modules"), { recursive: true });
 await mkdir(join(dir, "bin"));
 await symlink(dirname(createRequire(import.meta.url).resolve("undici/package.json")), join(dir, "node_modules/undici"));
-await symlink("/bin/false", join(dir, "bin/pi-tailscale"));
+await symlink("/bin/false", join(dir, "bin/pi-tailnet"));
 await writeFile(join(dir, "manifest.json"), JSON.stringify({ version: process.argv[3], protocol: 1, tailscale: "v1.106.4", undici: "8.12.4", platform: "linux", arch: "x64" }));
 await writeFile(join(dir, "../current"), "core-test01");
 const reload = join(home, "reload.ts");

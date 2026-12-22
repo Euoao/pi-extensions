@@ -39,7 +39,10 @@ export class Daemon {
 	private readonly abort = new AbortController();
 
 	constructor(agentDir: string) {
-		this.dir = join(agentDir, "pi-tailscale");
+		const dir = join(agentDir, "pi-tailnet");
+		const legacy = join(agentDir, "pi-tailscale");
+		// Reuse pre-release device keys and the shared socket without moving live state.
+		this.dir = !existsSync(dir) && existsSync(legacy) ? legacy : dir;
 		this.socket = join(this.dir, "daemon.sock");
 	}
 

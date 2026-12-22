@@ -81,7 +81,7 @@ rpcTest("a bare local install starts Pi without undici, a helper or a daemon", a
 	const client = spawnPi(home);
 	try {
 		assert.match(await client.prompt("/ts core status"), /Not installed/);
-		assert.ok(!existsSync(join(home, "agent/pi-tailscale/daemon.sock")));
+		assert.ok(!existsSync(join(home, "agent/pi-tailnet/daemon.sock")));
 	} finally {
 		await client.close();
 	}
@@ -89,7 +89,7 @@ rpcTest("a bare local install starts Pi without undici, a helper or a daemon", a
 
 rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi RPC", async t => {
 	const packageDir = fileURLToPath(new URL("..", import.meta.url));
-	const artifact = join(packageDir, "dist/pi-tailscale-runtime-linux-amd64.tar.gz");
+	const artifact = join(packageDir, "dist/pi-tailnet-runtime-linux-amd64.tar.gz");
 	assert.ok(existsSync(artifact), "Build the runtime first with npm run build");
 	const home = await mkdtemp(join(tmpdir(), "pi-core-"));
 	let first, second;
@@ -110,7 +110,7 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 	const initialVersion = manifest.version;
 	manifest.version = "0.2.0";
 	await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-	const build = spawnSync("go", ["build", "-trimpath", "-ldflags=-s -w -X main.coreVersion=0.2.0", "-o", join(stage, "bin/pi-tailscale"), "."], {
+	const build = spawnSync("go", ["build", "-trimpath", "-ldflags=-s -w -X main.coreVersion=0.2.0", "-o", join(stage, "bin/pi-tailnet"), "."], {
 		cwd: join(packageDir, "helper"), env: { ...process.env, CGO_ENABLED: "0" }, encoding: "utf8", timeout: 120_000,
 	});
 	assert.equal(build.status, 0, build.stderr);
@@ -128,7 +128,7 @@ rpcTest("install, update, refuse a busy daemon, and remove a local core from Pi 
 	second = undefined;
 	assert.match(await first.prompt("/ts core install ./core-v2.tar.gz"), /Core v0\.2\.0 installed/);
 	assert.match(await first.prompt("/ts core status"), /v0\.2\.0/);
-	const bad = join(stage, "bin/pi-tailscale");
+	const bad = join(stage, "bin/pi-tailnet");
 	const badManifest = JSON.parse(await readFile(manifestPath, "utf8"));
 	badManifest.version = "0.3.0";
 	await writeFile(manifestPath, JSON.stringify(badManifest, null, 2) + "\n");

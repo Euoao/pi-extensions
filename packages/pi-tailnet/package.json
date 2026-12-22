@@ -1,18 +1,18 @@
 {
-  "name": "@euoao/pi-tailscale",
+  "name": "@euoao/pi-tailnet",
   "version": "0.0.1",
   "license": "MIT",
   "description": "Route Pi requests through a shared userspace Tailscale exit node.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Euoao/pi-extensions.git",
-    "directory": "packages/pi-tailscale"
+    "directory": "packages/pi-tailnet"
   },
   "type": "module",
   "os": ["linux"],
   "cpu": ["x64"],
   "engines": { "node": ">=22.19.0" },
-  "keywords": ["pi-package", "tailscale"],
+  "keywords": ["pi-package", "tailscale", "tailnet", "exit-node", "proxy"],
   "files": ["index.ts", "src", "README.zh-CN.md", "CHANGELOG.md"],
   "pi": { "extensions": ["./index.ts"] },
   "scripts": {

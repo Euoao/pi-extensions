@@ -230,7 +230,7 @@ func TestPiExit(t *testing.T) {
 	must.Do(n.configure(ctx, "accept-dns", "on"))
 	must.Do(n.selectExit(ctx, ""))
 	home := t.TempDir()
-	dir := filepath.Join(home, "pi-tailscale")
+	dir := filepath.Join(home, "pi-tailnet")
 	must.Do(os.Mkdir(dir, 0700))
 	ln := must.Get(net.Listen("unix", filepath.Join(dir, "daemon.sock")))
 	done := make(chan error, 1)

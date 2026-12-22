@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL("../.runtime", import.meta.url));
 const current = join(root, "current");
 const lock = join(root, "install.lock");
 const repo = "Euoao/pi-extensions";
-const artifact = "pi-tailscale-runtime-linux-amd64.tar.gz";
+const artifact = "pi-tailnet-runtime-linux-amd64.tar.gz";
 const maxBytes = 32 * 1024 * 1024;
 export const protocol = 1;
 const semver = /^\d+\.\d+\.\d+$/;
@@ -33,7 +33,7 @@ function inspect(dir: string) {
 	if (manifest.protocol !== protocol || manifest.platform !== process.platform || manifest.arch !== process.arch ||
 		typeof version !== "string" || !semver.test(version) || typeof undici !== "string" || !semver.test(undici) ||
 		typeof tailscale !== "string" || !/^v\d+\.\d+\.\d+$/.test(tailscale)) throw new Error("Incompatible Tailscale runtime");
-	const binary = join(dir, "bin/pi-tailscale");
+	const binary = join(dir, "bin/pi-tailnet");
 	const proxy = join(dir, "node_modules/undici/index.js");
 	accessSync(binary, constants.X_OK);
 	accessSync(proxy, constants.R_OK);
@@ -71,7 +71,7 @@ export async function latest(): Promise<Release> {
 	const releases = JSON.parse((await download(`https://api.github.com/repos/${repo}/releases?per_page=100`, 4 * 1024 * 1024)).toString());
 	let best: Release | undefined;
 	for (const release of releases) {
-		const version = /^pi-tailscale-runtime-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
+		const version = /^pi-tailnet-runtime-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
 		if (!version || release.draft || release.prerelease || (best && !newer(version, best.version))) continue;
 		const asset = release.assets.find((a: { name: string }) => a.name === artifact);
 		if (!asset) continue;
@@ -88,7 +88,7 @@ async function unpack(source: Source, dir: string) {
 		if (!info.isFile() || info.size > maxBytes) throw new Error("Expected a runtime archive up to 32 MiB");
 	}
 	const bytes = "path" in source ? await readFile(source.path) :
-		await download(`https://github.com/${repo}/releases/download/pi-tailscale-runtime-v${source.version}/${artifact}`, maxBytes);
+		await download(`https://github.com/${repo}/releases/download/pi-tailnet-runtime-v${source.version}/${artifact}`, maxBytes);
 	if (bytes.length > maxBytes) throw new Error("Runtime archive exceeds size limit");
 	if (!("path" in source) && createHash("sha256").update(bytes).digest("hex") !== source.sha256) throw new Error("Runtime SHA-256 mismatch");
 	const archive = join(dir, "runtime.tgz");
@@ -100,7 +100,7 @@ async function unpack(source: Source, dir: string) {
 	for (const line of stdout.trimEnd().split("\n")) {
 		const fields = line.split(/\s+/);
 		const path = fields[5];
-		if (!/^[-d]/.test(line) || fields.length !== 6 || !/^(manifest\.json|bin\/|bin\/pi-tailscale|node_modules\/|node_modules\/undici\/[\w./-]*)$/.test(path) ||
+		if (!/^[-d]/.test(line) || fields.length !== 6 || !/^(manifest\.json|bin\/|bin\/pi-tailnet|node_modules\/|node_modules\/undici\/[\w./-]*)$/.test(path) ||
 			path.split("/").includes("..") || !/^\d+$/.test(fields[2]) || (total += Number(fields[2])) > 64 * 1024 * 1024) throw new Error("Unsafe runtime archive");
 	}
 	await run("tar", ["-xzf", archive, "--no-same-owner", "--no-same-permissions"], options);
@@ -144,7 +144,7 @@ export async function changeCore(daemon: Daemon, source?: Source) {
 		} catch (error) {
 			if (running) {
 				await daemon.stop();
-				if (previous) await daemon.attach(join(root, previous, "bin/pi-tailscale"));
+				if (previous) await daemon.attach(join(root, previous, "bin/pi-tailnet"));
 			}
 			throw error;
 		}

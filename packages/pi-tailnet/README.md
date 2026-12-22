@@ -1,4 +1,4 @@
-# Tailscale for Pi
+# Pi Tailnet
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -11,7 +11,7 @@ Route supported Pi requests through a Tailscale exit node without changing the n
 **1. Install the extension** in your terminal:
 
 ```sh
-pi install npm:@euoao/pi-tailscale
+pi install npm:@euoao/pi-tailnet
 ```
 
 Start Pi, or run `/reload` in an open session. Installing the extension does **not** download or start the network core.
@@ -83,28 +83,28 @@ Use `/ts settings` or a command such as `/ts settings shields-up on`. Preference
 
 ### Offline core installation
 
-Download `pi-tailscale-runtime-linux-amd64.tar.gz` and its `.sha256` file from a stable **`pi-tailscale-runtime-v…`** [GitHub release](https://github.com/Euoao/pi-extensions/releases). In the download directory, verify the archive:
+Download `pi-tailnet-runtime-linux-amd64.tar.gz` and its `.sha256` file from a stable **`pi-tailnet-runtime-v…`** [GitHub release](https://github.com/Euoao/pi-extensions/releases). In the download directory, verify the archive:
 
 ```sh
-sha256sum -c pi-tailscale-runtime-linux-amd64.tar.gz.sha256
+sha256sum -c pi-tailnet-runtime-linux-amd64.tar.gz.sha256
 ```
 
 Leave the archive compressed. If it is in Pi's working directory, run the following command in Pi. Otherwise, adjust the path. Only confirm if you trust the source.
 
 ```text
-/ts core install ./pi-tailscale-runtime-linux-amd64.tar.gz
+/ts core install ./pi-tailnet-runtime-linux-amd64.tar.gz
 /ts core status
 ```
 
 ## Updates and removal
 
-- **Extension:** run `pi update npm:@euoao/pi-tailscale` in your terminal, then `/reload` in Pi. If the core is missing after an update, run `/ts core install` again. Your device state is separate.
+- **Extension:** run `pi update npm:@euoao/pi-tailnet` in your terminal, then `/reload` in Pi. If the core is missing after an update, run `/ts core install` again. Your device state is separate.
 - **Core:** use `/ts core check` and `/ts core update`. Updates are manual. Online installs verify the GitHub asset's SHA-256 digest. Updates refuse downgrades and restore the previous core if the new one fails its startup check. Turn routing off and close other clients and active tunnels before changing the core.
 - **Remove the core only:** `/ts core remove` keeps the device keys and exit selection.
-- **Uninstall:** run `/ts logout` first if you want to revoke the shared login. Close Pi instances, then run `pi remove npm:@euoao/pi-tailscale` in your terminal. Removing the managed package removes its `.runtime/` directory, not the device state.
+- **Uninstall:** run `/ts logout` first if you want to revoke the shared login. Close Pi instances, then run `pi remove npm:@euoao/pi-tailnet` in your terminal. Removing the managed package removes its `.runtime/` directory, not the device state.
 
 ### Privacy and local state
 
 Keep login links private. Logs are held in memory until logout or core exit. They omit request paths, headers, bodies and login links, but may include internal hostnames and IPs. Redact these before sharing.
 
-`<agent-dir>/pi-tailscale/` (default `~/.pi/agent/pi-tailscale/`) contains device keys and `daemon.sock`. It must be owned by you with permissions `0700`. Other processes running as your user can access it. Do not share or commit it. If the socket path exceeds 107 bytes, use a shorter agent directory.
+New installs use `<agent-dir>/pi-tailnet/` (default `~/.pi/agent/pi-tailnet/`). If only the pre-release `pi-tailscale/` directory exists, Pi Tailnet reuses it. This directory contains device keys and `daemon.sock`. It must be owned by you with permissions `0700`. Other processes running as your user can access it. Do not share or commit it. If the socket path exceeds 107 bytes, use a shorter agent directory.

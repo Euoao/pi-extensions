@@ -12,6 +12,15 @@ import { intercept, route } from "../src/proxy.ts";
 // Match the global fetch and WebSocket installed by the Pi CLI.
 install();
 
+test("use pi-tailnet for new installs and reuse existing pre-release state", async t => {
+	const { home, daemon } = await fixture(t);
+	assert.equal(daemon.socket, join(home, "pi-tailnet/daemon.sock"));
+	await mkdir(join(home, "pi-tailscale"), { mode: 0o700 });
+	assert.equal(new Daemon(home).socket, join(home, "pi-tailscale/daemon.sock"));
+	await daemon.prepare();
+	assert.equal(new Daemon(home).socket, daemon.socket);
+});
+
 async function fixture(t) {
 	const home = await mkdtemp(join(tmpdir(), "pi-ts-"));
 	const daemon = new Daemon(home);

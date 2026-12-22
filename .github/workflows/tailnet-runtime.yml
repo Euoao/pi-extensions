@@ -1,20 +1,20 @@
-name: Tailscale runtime
+name: Pi Tailnet runtime
 
 on:
   workflow_dispatch:
   push:
-    branches: ['feat/pi-tailscale', 'main']
+    branches: ['feat/pi-tailscale', 'feat/pi-tailnet', 'main']
     paths:
-      - 'packages/pi-tailscale/**'
-      - '.github/actions/setup-pi-tailscale/**'
-      - '.github/workflows/tailscale-runtime.yml'
-    tags: ['pi-tailscale-runtime-v*']
+      - 'packages/pi-tailnet/**'
+      - '.github/actions/setup-pi-tailnet/**'
+      - '.github/workflows/tailnet-runtime.yml'
+    tags: ['pi-tailnet-runtime-v*']
 
 permissions:
   contents: read
 
 env:
-  ARCHIVE: pi-tailscale-runtime-linux-amd64.tar.gz
+  ARCHIVE: pi-tailnet-runtime-linux-amd64.tar.gz
 
 jobs:
   verify:
@@ -28,39 +28,39 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - uses: ./.github/actions/setup-pi-tailscale
+      - uses: ./.github/actions/setup-pi-tailnet
       - name: Build once and test the packaged runtime with Pi
-        run: npm test -w @euoao/pi-tailscale
+        run: npm test -w @euoao/pi-tailnet
       - name: Verify the archive, executable and release version
         shell: bash
-        working-directory: packages/pi-tailscale/dist
+        working-directory: packages/pi-tailnet/dist
         run: |
           set -euo pipefail
           sha256sum -c "$ARCHIVE.sha256"
           version=$(<../runtime-version)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
-            test "$GITHUB_REF_NAME" = "pi-tailscale-runtime-v$version"
+            test "$GITHUB_REF_NAME" = "pi-tailnet-runtime-v$version"
           fi
           tmp=$(mktemp -d)
-          tar -xzf "$ARCHIVE" -C "$tmp" manifest.json bin/pi-tailscale
+          tar -xzf "$ARCHIVE" -C "$tmp" manifest.json bin/pi-tailnet
           jq -e --arg v "$version" '.version == $v and .platform == "linux" and .arch == "x64"' "$tmp/manifest.json"
-          "$tmp/bin/pi-tailscale" --version | jq -e --slurpfile m "$tmp/manifest.json" '.version == $m[0].version and .protocol == $m[0].protocol'
+          "$tmp/bin/pi-tailnet" --version | jq -e --slurpfile m "$tmp/manifest.json" '.version == $m[0].version and .protocol == $m[0].protocol'
           echo "### Verified runtime v$version · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$(sha256sum "$ARCHIVE")\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: pi-tailscale-runtime-linux-amd64
+          name: pi-tailnet-runtime-linux-amd64
           path: |
-            packages/pi-tailscale/dist/${{ env.ARCHIVE }}
-            packages/pi-tailscale/dist/${{ env.ARCHIVE }}.sha256
+            packages/pi-tailnet/dist/${{ env.ARCHIVE }}
+            packages/pi-tailnet/dist/${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
   release:
     needs: verify
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pi-tailscale-runtime-v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pi-tailnet-runtime-v')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: pi-tailscale-runtime-linux-amd64
+          name: pi-tailnet-runtime-linux-amd64
       - name: Publish only the verified files, never rebuild
         env:
           GH_TOKEN: ${{ github.token }}

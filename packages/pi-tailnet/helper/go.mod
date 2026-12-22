@@ -1,4 +1,4 @@
-module github.com/Euoao/pi-extensions/packages/pi-tailscale/helper
+module github.com/Euoao/pi-extensions/packages/pi-tailnet/helper
 
 go 1.27.4
 
