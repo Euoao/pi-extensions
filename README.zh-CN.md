@@ -6,7 +6,7 @@
 
 | 插件 | 入口 | 功能 |
 | --- | --- | --- |
-| [@euoao/pi-command-browser](./packages/pi-command-browser/README.zh-CN.md) | `/commands`、`/commands-settings` | 按插件浏览斜杠命令，搜索命令说明，也可以用自己选择的模型翻译说明。 |
+| [@euoao/pi-command-browser](./packages/pi-command-browser/README.zh-CN.md) | `/commands`、`/commands-settings` | 按插件浏览斜杠命令，展开子命令和参数补全，搜索或翻译说明。 |
 
 ## 快速开始
 

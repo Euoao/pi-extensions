@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import register, { searchCommands } from "../index.ts";
+import { test } from "node:test";
+import register, { getArguments, searchCommands } from "../index.ts";
 import { cleanTranslationCache, readTranslation, showSettings, translate } from "../src/i18n.ts";
 
 const pkg = { origin: "package", source: "npm:@example/pi-usage" };
@@ -22,7 +23,9 @@ assert.deepEqual(searchCommands(groups, "missing"), []);
 assert.deepEqual(searchCommands(groups, " "), groups);
 
 const registered = new Map();
+let start;
 register({
+	on(event, handler) { assert.equal(event, "session_start"); start = handler; },
 	getCommands: () => commands,
 	registerCommand(name, spec) { registered.set(name, spec); },
 });
@@ -30,6 +33,7 @@ assert.deepEqual([...registered.keys()].sort(), ["commands", "commands-settings"
 const command = registered.get("commands");
 let text;
 const ctx = { mode: "rpc", ui: { notify(message) { text = message; } } };
+start({}, ctx);
 await command.handler("", ctx);
 assert.match(text, /\/tmp\/a.ts \(1\)\n  \/fast:2/);
 assert.match(text, /\/tmp\/b.ts \(1\)\n  \/other/);
@@ -98,6 +102,42 @@ try {
 }
 
 const signal = new AbortController().signal;
+const [usage, fast] = groups[0][1];
+const args = await getArguments({
+	async getSuggestions(lines, line, col, options) {
+		assert.deepEqual([lines, line, col], [["/fast:1 "], 0, 8]);
+		assert.equal(options.signal, signal);
+		return { prefix: "", items: [
+			{ value: "usage", label: "Stats", description: "Show\nstatistics" },
+			{ value: "config", label: "Config" },
+			{ value: "", label: "Empty" },
+			{ value: "bad\ninput", label: "Unsafe" },
+		] };
+	},
+}, fast, signal);
+test("filter files and resource values without rejecting plain arguments or path-like labels", async () => {
+	const keep = ["usage", "cache-clear", "config set", "dev", "prod", "true", "fast:1"];
+	const skip = ["/tmp/file", "~/repo", "./src", "../config", "src/index.ts", "C:\\Users\\demo", "@/tmp/file",
+		"openai/gpt-5", "feat/test", "https://example.com", "npm:package", "git:repo"];
+	const items = [...keep, ...skip].map(value => ({ value, label: "a/b" }));
+	items.push({ value: "file.txt", label: "file", trigger: "@" });
+	const result = await getArguments({ getSuggestions: async () => ({ prefix: "", items }) }, fast, signal);
+	assert.deepEqual(result.map(item => item.name), keep.map(value => `fast:1 ${value}`));
+});
+
+test("argument rows preserve the invocation name and match labels, values and translations", async () => {
+	assert.deepEqual(args.map(a => [a.name, a.argumentLabel, a.description]), [
+		["fast:1 usage", "Stats", "Show statistics"], ["fast:1 config", "Config", undefined],
+	]);
+	assert.deepEqual(await getArguments({ getSuggestions: async () => null }, fast, signal), []);
+	const expanded = new Map([[fast, args]]);
+	assert.deepEqual(searchCommands([groups[0]], "", undefined, expanded)[0][1], [usage, fast, ...args]);
+	for (const query of ["stats", "fast:1 usage", "统计"]) {
+		const hits = searchCommands(groups, query, new Map([[args[0], "统计"]]), expanded);
+		assert.deepEqual(hits, [[pkg.source, [fast, args[0]]]]);
+	}
+});
+
 const calls = [];
 let output;
 let stopReason = "stop";
@@ -116,7 +156,6 @@ const registry = {
 const cacheDir = mkdtempSync(join(tmpdir(), "commands-cache-"));
 const settings = { ...config, cacheDir };
 try {
-	const usage = groups[0][1][0];
 	const other = { name: "test", description: "Show usage" };
 	const both = [groups[0], ["../other", [other]]];
 	output = '```json\n{"0":"查看用量"}\n```';
@@ -157,6 +196,11 @@ try {
 	assert.equal(unsaved.translations.get(usage), "新版译文");
 	await translate(registry, settings, [groups[0]], signal, true);
 	assert.equal((await translate({}, settings, both, signal)).translations.get(usage), "新版译文");
+	output = undefined;
+	const withArgs = await translate(registry, settings, [groups[0]], signal, false, args);
+	assert.deepEqual(calls.at(-1), ["Show statistics"]);
+	assert.equal(withArgs.translations.get(args[0]), "译文 Show statistics");
+	for (const file of readdirSync(cacheDir)) assert.doesNotMatch(readFileSync(join(cacheDir, file), "utf8"), /Show statistics/);
 
 	const day = 86_400_000;
 	const old = new Date(Date.now() - 31 * day);
@@ -187,3 +231,156 @@ try {
 } finally {
 	rmSync(cacheDir, { recursive: true });
 }
+
+// The release workflow runs without installing Pi's peer dependencies.
+test("Pi overlay expands on demand, ignores late replies and fills the editor", async t => {
+	try {
+		import.meta.resolve("@earendil-works/pi-coding-agent");
+		import.meta.resolve("@earendil-works/pi-tui");
+	} catch (error) {
+		if (error.code === "ERR_MODULE_NOT_FOUND") return t.skip("Pi not installed");
+		throw error;
+	}
+	const { CombinedAutocompleteProvider, getKeybindings } = await import("@earendil-works/pi-tui");
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	const agent = mkdtempSync(join(tmpdir(), "commands-overlay-"));
+	process.env.PI_CODING_AGENT_DIR = agent;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+		rmSync(agent, { recursive: true });
+	});
+	mkdirSync(join(agent, "pi-command-browser"));
+	writeFileSync(join(agent, "pi-command-browser", "settings.json"), JSON.stringify({ enabled: true, ...config }));
+	const translatedBatches = [];
+	const late = Promise.withResolvers();
+	let requests = 0;
+	const provider = new CombinedAutocompleteProvider([{
+		name: fast.name,
+		getArgumentCompletions(prefix) {
+			assert.equal(prefix, "");
+			if (++requests === 1) return late.promise;
+			if (requests === 2) throw new Error("private provider detail");
+			return [{ value: "usage", label: "Stats", description: "Show statistics" }];
+		},
+	}, {
+		name: usage.name,
+		getArgumentCompletions: () => [{ value: "/tmp/private", label: "File", description: "Private path" }],
+	}], agent);
+	commands.push(fast, usage);
+	let editor;
+	const tui = { terminal: { rows: 20 }, requestRender() {} };
+	const theme = { bold: s => s, fg: (_, s) => s };
+	const context = { mode: "tui", modelRegistry: {
+		find: () => model,
+		async complete(_, request) {
+			const texts = Object.values(JSON.parse(request.messages[0].content));
+			translatedBatches.push(texts);
+			return { stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ ...texts.map(text => `译 ${text}`) }) }] };
+		},
+	}, ui: {
+		addAutocompleteProvider(factory) { assert.equal(factory(provider), provider); },
+		setEditorText(text) { editor = text; },
+		async custom(factory) {
+			let result;
+			const panel = factory(tui, theme, getKeybindings(), value => { result = value; });
+			const render = () => panel.render(80).join("\n");
+			const key = data => { panel.handleInput(data); return render(); };
+			const tick = () => new Promise(resolve => setImmediate(resolve));
+			assert.match(key("\r"), /╭ npm:@example\/pi-usage \(2\)/);
+			assert.match(render(), /Space Toggle  a Expand All/);
+			assert.equal(requests, 0);
+			assert.match(key("\x1b[C"), /Loading/);
+			key("j");
+			late.resolve([{ label: "Stale", value: "stale" }]);
+			await tick();
+			assert.doesNotMatch(render(), /Stale/);
+			key("\x1b[C");
+			await tick();
+			assert.match(render(), /No completions/);
+			key("k");
+			key("\x1b[C");
+			await tick();
+			assert.match(render(), /Completion lookup failed/);
+			assert.doesNotMatch(render(), /private provider detail/);
+			key("\x1b[C");
+			await tick();
+			assert.match(render(), /Stats  Show statistics/);
+			assert.doesNotMatch(key("\x1b[D"), /Stats/);
+			key("l");
+			await tick();
+			assert.match(render(), /Stats/);
+			assert.doesNotMatch(key("h"), /Stats/);
+			key("l");
+			await tick();
+			assert.match(key("j"), /› +Stats/);
+			assert.match(key("q"), /Plugin commands/);
+			assert.match(key("j"), /› +▸ \/fast:1/);
+			key("t");
+			await tick();
+			assert.match(render(), /译 Show usage/);
+			assert.match(key(" "), /t Translate missing/);
+			assert.deepEqual(translatedBatches, [["Show usage"]]);
+			key("t");
+			await tick();
+			assert.match(render(), /Stats  译 Show statistics/);
+			assert.deepEqual(translatedBatches, [["Show usage"], ["Show statistics"]]);
+			assert.match(key("t"), /Stats  Show statistics/);
+			assert.doesNotMatch(key(" "), /Stats/);
+			assert.match(key("a"), /Stats/);
+			assert.doesNotMatch(key("a"), /Stats/);
+			key("l");
+			assert.equal(requests, 3);
+			assert.match(key("j"), /› +Stats/);
+			key("\r");
+			panel.dispose();
+			return result;
+		},
+	} };
+	start({}, context);
+	await command.handler("pi-usage", context);
+	assert.equal(editor, "/fast:1 usage");
+
+	const batchPkg = { ...pkg, source: "npm:batch" };
+	const batchCommands = Array.from({ length: 6 }, (_, i) => ({ ...fast, name: `cmd${i}`, sourceInfo: batchPkg }));
+	commands.push(...batchCommands);
+	const waiting = Promise.withResolvers();
+	const seen = [];
+	let delay = true;
+	context.ui.addAutocompleteProvider = factory => factory({
+		async getSuggestions([line]) {
+			seen.push(line);
+			if (delay) await waiting.promise;
+			return { prefix: "", items: [{ value: "child", label: `child-${line.trim()}` }] };
+		},
+	});
+	context.ui.custom = async factory => {
+		const panel = factory(tui, theme, getKeybindings(), () => {});
+		const key = data => { panel.handleInput(data); return panel.render(100).join("\n"); };
+		const tick = () => new Promise(resolve => setImmediate(resolve));
+		tui.terminal.rows = 40;
+		assert.match(key("a"), /a Cancel/);
+		assert.equal(seen.length, 4);
+		key("a");
+		waiting.resolve();
+		await tick();
+		assert.equal(seen.length, 4);
+		delay = false;
+		for (const char of "/cmd2\r") key(char);
+		key("a");
+		await tick();
+		assert.deepEqual(seen.slice(4), ["/cmd2 "]);
+		assert.match(key("\x1b"), /child-\/cmd2/);
+		key("a");
+		await tick();
+		const screen = panel.render(100).join("\n");
+		assert.equal(screen.match(/child-/g).length, 6);
+		assert.match(screen, /a Collapse All/);
+		assert.doesNotMatch(key("a"), /child-/);
+		assert.equal(key("a").match(/child-/g).length, 6);
+		assert.equal(seen.length, 10);
+		panel.dispose();
+	};
+	start({}, context);
+	await command.handler("npm:batch", context);
+});
