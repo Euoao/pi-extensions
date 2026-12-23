@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.2]
+
+### Fixed
+
+- Persist subcommand and argument translations across overlay reopening and Pi restarts.
+- Reuse cached translations when changing providers or models; forced retranslation uses the currently selected model.
+
+### Notes
+
+- Cache entries are now grouped by plugin and target language. Previous model-specific caches are not reused, so the first translation after upgrading may incur provider charges.
+- Dynamic completion help originals and translations are saved locally and can be cleared in `/commands-settings`.
+
 ## [0.2.1]
 
 ### Fixed
