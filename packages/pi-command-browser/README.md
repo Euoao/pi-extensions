@@ -79,11 +79,11 @@ The selected model receives descriptions, not your conversation, search terms, o
 
 If you use a custom Pi agent directory, the plugin stores its data in `<agent-dir>/pi-command-browser/`.
 
-The cache survives restarts, including subcommand help supplied in labels. Entries are matched by plugin, target language, command value, and original text. Switching providers or models reuses existing translations; legacy model-specific caches are merged automatically on first use. `t` requests only new or changed descriptions; unexpanded arguments keep their cached translations. `r` refreshes the current scope using the currently selected model. Each cache hit refreshes the file's last-used time.
+The cache survives restarts, including subcommand help supplied in labels. Entries are matched by plugin, target language, command value, and original text. Switching providers or models reuses existing translations. `t` requests only new or changed descriptions; unexpanded arguments keep their cached translations. `r` refreshes the current scope using the currently selected model. Each cache hit refreshes the file's last-used time.
 
 Opening the `/commands` overlay checks the cache at most once every 24 hours. It removes a file only if **it has been unused for more than 30 days and its plugin is absent from the session's full list of extension commands**. Filtering by plugin name does not affect cleanup. Loaded plugins keep their translations across all target languages.
 
-In `/commands-settings`, choose **Turn off translation** to disable translation without deleting the cache. Choose **Clear translation cache** and confirm to clear translations for all plugins and languages (including legacy model-specific caches) without changing settings. Translating again may incur model charges. Press `Esc` to cancel.
+In `/commands-settings`, choose **Turn off translation** to disable translation without deleting the cache. Choose **Clear translation cache** and confirm to clear translations for all plugins and languages without changing settings. Translating again may incur model charges. Press `Esc` to cancel.
 
 ### Troubleshooting
 
