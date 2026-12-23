@@ -127,7 +127,7 @@ test("filter files and resource values without rejecting plain arguments or path
 
 test("argument rows preserve the invocation name and match labels, values and translations", async () => {
 	assert.deepEqual(args.map(a => [a.name, a.argumentLabel, a.description]), [
-		["fast:1 usage", "Stats", "Show statistics"], ["fast:1 config", "Config", undefined],
+		["fast:1 usage", "Stats", "Show statistics"], ["fast:1 config", "config", "Config"],
 	]);
 	assert.deepEqual(await getArguments({ getSuggestions: async () => null }, fast, signal), []);
 	const expanded = new Map([[fast, args]]);
@@ -136,6 +136,26 @@ test("argument rows preserve the invocation name and match labels, values and tr
 		const hits = searchCommands(groups, query, new Map([[args[0], "统计"]]), expanded);
 		assert.deepEqual(hits, [[pkg.source, [fast, args[0]]]]);
 	}
+});
+
+test("label-only help becomes translatable without changing invocation values", async () => {
+	const items = [
+		{ value: "settings", label: "Open configuration overlay [settings]" },
+		{ value: "cleanup", label: "Remove orphaned pending files [cleanup]", description: "  " },
+		{ value: "status", label: "status" },
+		{ value: "bare", label: "" },
+		{ value: "config set", label: "Configure", description: "Set a value" },
+		{ value: "safe", label: "Show\nstatus\u001b" },
+	];
+	const result = await getArguments({ getSuggestions: async () => ({ prefix: "", items }) }, fast, signal);
+	assert.deepEqual(result.map(item => [item.name, item.argumentLabel, item.description]), [
+		["fast:1 settings", "settings", items[0].label],
+		["fast:1 cleanup", "cleanup", items[1].label],
+		["fast:1 status", "status", undefined],
+		["fast:1 bare", "bare", undefined],
+		["fast:1 config set", "Configure", "Set a value"],
+		["fast:1 safe", "safe", "Show status"],
+	]);
 });
 
 const calls = [];
@@ -198,9 +218,9 @@ try {
 	assert.equal((await translate({}, settings, both, signal)).translations.get(usage), "新版译文");
 	output = undefined;
 	const withArgs = await translate(registry, settings, [groups[0]], signal, false, args);
-	assert.deepEqual(calls.at(-1), ["Show statistics"]);
+	assert.deepEqual(calls.at(-1), ["Show statistics", "Config"]);
 	assert.equal(withArgs.translations.get(args[0]), "译文 Show statistics");
-	for (const file of readdirSync(cacheDir)) assert.doesNotMatch(readFileSync(join(cacheDir, file), "utf8"), /Show statistics/);
+	for (const file of readdirSync(cacheDir)) assert.doesNotMatch(readFileSync(join(cacheDir, file), "utf8"), /Show statistics|"Config"/);
 
 	const day = 86_400_000;
 	const old = new Date(Date.now() - 31 * day);
@@ -383,4 +403,58 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 	};
 	start({}, context);
 	await command.handler("npm:batch", context);
+
+	const blackhole = { ...usage, name: "blackhole", sourceInfo: { ...pkg, source: "npm:pi-blackhole" } };
+	commands.push(blackhole);
+	const labels = [
+		{ value: "settings", label: "Open configuration overlay [settings]" },
+		{ value: "changelog", label: "Display changelog [changelog]" },
+	];
+	context.ui.addAutocompleteProvider = factory => factory(new CombinedAutocompleteProvider([{
+		name: blackhole.name, getArgumentCompletions: () => labels,
+	}], agent));
+	context.ui.custom = async factory => {
+		let result;
+		const panel = factory(tui, theme, getKeybindings(), value => { result = value; });
+		const render = () => panel.render(110).join("\n");
+		const key = data => { panel.handleInput(data); return render(); };
+		const tick = () => new Promise(resolve => setImmediate(resolve));
+		key("t");
+		await tick();
+		key("j");
+		key(" ");
+		await tick();
+		assert.match(render(), /t Translate missing/);
+		assert.match(render(), /settings  Open configuration overlay \[settings\]/);
+		const before = translatedBatches.length;
+		key("t");
+		await tick();
+		assert.equal(translatedBatches.length, before + 1);
+		assert.deepEqual(translatedBatches.at(-1), labels.map(item => item.label));
+		assert.match(render(), /settings  译 Open configuration overlay \[settings\]/);
+		assert.match(render(), /t Original/);
+		assert.match(key("t"), /settings  Open configuration overlay \[settings\]/);
+		key("t");
+		assert.equal(translatedBatches.length, before + 1);
+		for (const char of "/译 Display\r") key(char);
+		assert.match(render(), /changelog  译 Display changelog/);
+		assert.doesNotMatch(render(), /settings  /);
+		key("\x1b");
+		key("\r"); // Enter the plugin details from its heading.
+		key(" ");
+		assert.match(render(), /settings  译 Open configuration overlay/);
+		key("r");
+		await tick();
+		assert.match(render(), /changelog  译 Display changelog/);
+		key("j");
+		key("\r");
+		panel.dispose();
+		return result;
+	};
+	start({}, context);
+	await command.handler("pi-blackhole", context);
+	assert.equal(editor, "/blackhole settings");
+	for (const file of readdirSync(join(agent, "pi-command-browser", "translations"))) {
+		assert.doesNotMatch(readFileSync(join(agent, "pi-command-browser", "translations", file), "utf8"), /Open configuration overlay|Display changelog/);
+	}
 });
