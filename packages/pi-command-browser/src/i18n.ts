@@ -85,7 +85,7 @@ export async function showSettings(ctx: ExtensionCommandContext, { path, cacheDi
 	const clear = "Clear translation cache";
 	const action = await ctx.ui.select(`Command Browser Settings\nTranslation: ${status}`, [configure, disable, clear]);
 	if (action === clear) {
-		if (!await ctx.ui.confirm("Clear all cached translations?", "This affects all plugins, models and languages. Settings will be kept.")) return;
+		if (!await ctx.ui.confirm("Clear all cached translations?", "This affects all plugins and languages. Settings will be kept.")) return;
 		try {
 			const removed = cleanTranslationCache(cacheDir, "all");
 			ctx.ui.notify(`Translation cache files removed: ${removed}`, "info");
@@ -149,40 +149,68 @@ async function requestTranslations(registry: ModelRegistry, config: Translation,
 }
 
 export async function translate(registry: ModelRegistry, settings: TranslationSettings, groups: CommandGroups,
-	signal: AbortSignal, force = false, suggestions: SlashCommandInfo[] = []) {
+	signal: AbortSignal, force = false, suggestions: CommandGroups = []) {
 	const { cacheDir, ...config } = settings;
 	const translations: Translations = new Map();
 	const missing = new Set<string>();
 	const updates = [];
 	let saveFailed = false;
-	for (const [plugin, commands] of groups) {
-		const identity = { plugin, ...config };
+	const plugins = new Map(groups);
+	for (const [plugin] of suggestions) if (!plugins.has(plugin)) plugins.set(plugin, []);
+	const argumentsByPlugin = new Map(suggestions);
+	for (const [plugin, commands] of plugins) {
+		const identity = { plugin, language: config.language };
 		const id = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 		const path = join(cacheDir, `${id}.json`);
 		let cached;
-		if (!force) {
+		let migrated = false;
+		try {
 			try {
-				cached = JSON.parse(readFileSync(path, "utf8"))?.commands;
+				cached = JSON.parse(readFileSync(path, "utf8"));
 			} catch (error) {
-				if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") {
-					throw new TranslationError("Cache read failed");
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+				const files = readdirSync(cacheDir).filter(name => /^[a-f0-9]{64}\.json$/.test(name))
+					.map(name => ({ path: join(cacheDir, name), file: lstatSync(join(cacheDir, name)) }))
+					.filter(({ file }) => file.isFile()).sort((a, b) => a.file.mtimeMs - b.file.mtimeMs);
+				// Merge legacy model-specific caches, with the most recently used entries winning.
+				for (const file of files) {
+					let legacy;
+					try {
+						legacy = JSON.parse(readFileSync(file.path, "utf8"));
+					} catch (error) {
+						if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
+						throw error;
+					}
+					if (legacy?.plugin !== plugin || legacy.language !== config.language) continue;
+					cached = {
+						commands: { ...cached?.commands, ...legacy.commands },
+						arguments: { ...cached?.arguments, ...legacy.arguments },
+					};
+					migrated = true;
 				}
+			}
+		} catch (error) {
+			if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT" && !force) {
+				throw new TranslationError("Cache read failed");
 			}
 		}
 		const entries = commands.filter(c => c.description?.trim());
-		let changed = false;
+		const argumentEntries = (argumentsByPlugin.get(plugin) ?? []).filter(c => c.description?.trim());
+		let changed = migrated;
 		let reused = false;
-		for (const cmd of entries) {
-			const hit = cached?.[cmd.name];
-			if (hit?.original === cmd.description && validText(hit.translation)) {
-				translations.set(cmd, hit.translation);
-				reused = true;
-			} else {
-				missing.add(cmd.description!);
-				changed = true;
+		for (const [items, saved] of [[entries, cached?.commands], [argumentEntries, cached?.arguments]] as const) {
+			for (const cmd of items) {
+				const hit = saved?.[cmd.name];
+				if (!force && hit?.original === cmd.description && validText(hit.translation)) {
+					translations.set(cmd, hit.translation);
+					reused = true;
+				} else {
+					missing.add(cmd.description!);
+					changed = true;
+				}
 			}
 		}
-		if (reused) {
+		if (reused && !migrated) {
 			// File mtime tracks last use without rewriting the cached translations.
 			const now = new Date();
 			try {
@@ -191,22 +219,23 @@ export async function translate(registry: ModelRegistry, settings: TranslationSe
 				saveFailed = true;
 			}
 		}
-		if (changed || (cached && Object.keys(cached).length !== entries.length)) updates.push({ path, identity, entries });
+		if (changed) updates.push({ path, identity, entries, argumentEntries, cached });
 	}
-	// Dynamic argument descriptions can contain session-specific data. Never cache them on disk.
-	for (const item of suggestions) if (item.description) missing.add(item.description);
 	const fresh = missing.size ? await requestTranslations(registry, config, [...missing], signal) : new Map<string, string>();
 	signal.throwIfAborted();
-	for (const item of suggestions) if (item.description) translations.set(item, fresh.get(item.description)!);
-	for (const { path, identity, entries } of updates) {
-		const commands = Object.fromEntries(entries.map(cmd => {
+	for (const { path, identity, entries, argumentEntries, cached } of updates) {
+		const translatedEntries = (items: SlashCommandInfo[]) => Object.fromEntries(items.map(cmd => {
 			const original = cmd.description!;
 			const translation = translations.get(cmd) ?? fresh.get(original)!;
 			translations.set(cmd, translation);
 			return [cmd.name, { original, translation }];
 		}));
 		try {
-			writeJson(path, { ...identity, commands });
+			writeJson(path, {
+				...identity,
+				commands: { ...cached?.commands, ...translatedEntries(entries) },
+				arguments: { ...cached?.arguments, ...translatedEntries(argumentEntries) },
+			});
 		} catch {
 			saveFailed = true;
 		}

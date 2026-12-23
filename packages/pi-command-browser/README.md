@@ -70,20 +70,20 @@ If a suggestion has no description, its display label is used as help text when 
 
 **To translate just one plugin, open its details first.** Searching inside the overlay only filters what you see. In the overview, translation covers every plugin included by the initial `/commands [filter]` command.
 
-The selected model receives descriptions, not your conversation, search terms, or plugin paths. Expanding a command never triggers translation. When you turn on translation or press `r` in either view, descriptions of expanded suggestions are included. These may contain dynamic data; their translations are kept in memory only. Provider charges may apply. If a request fails, existing cached translations are preserved.
+The selected model receives descriptions, not your conversation, search terms, or plugin paths. Expanding a command never triggers translation. When you turn on translation or press `r` in either view, descriptions of expanded suggestions are included. These may contain dynamic data; both the original help text and translations are saved in the local cache. Provider charges may apply. If a request fails, existing cached translations are preserved.
 
 | File under `~/.pi/agent/pi-command-browser/` | Contents |
 | --- | --- |
 | `settings.json` | Enabled state, provider, model, and target language |
-| `translations/` | Original descriptions and translations, grouped by plugin, provider, model, and language |
+| `translations/` | Original descriptions and translations, grouped by plugin and target language |
 
 If you use a custom Pi agent directory, the plugin stores its data in `<agent-dir>/pi-command-browser/`.
 
-The cache survives restarts. `t` requests only new or changed descriptions. Each cache hit refreshes the file's last-used time.
+The cache survives restarts, including subcommand help supplied in labels. Entries are matched by plugin, target language, command value, and original text. Switching providers or models reuses existing translations; legacy model-specific caches are merged automatically on first use. `t` requests only new or changed descriptions; unexpanded arguments keep their cached translations. `r` refreshes the current scope using the currently selected model. Each cache hit refreshes the file's last-used time.
 
-Opening the `/commands` overlay checks the cache at most once every 24 hours. It removes a file only if **it has been unused for more than 30 days and its plugin is absent from the session's full list of extension commands**. Filtering by plugin name does not affect cleanup. Loaded plugins keep their translations across all models and languages.
+Opening the `/commands` overlay checks the cache at most once every 24 hours. It removes a file only if **it has been unused for more than 30 days and its plugin is absent from the session's full list of extension commands**. Filtering by plugin name does not affect cleanup. Loaded plugins keep their translations across all target languages.
 
-In `/commands-settings`, choose **Turn off translation** to disable translation without deleting the cache. Choose **Clear translation cache** and confirm to clear translations for all plugins, models, and languages without changing settings. Translating again may incur model charges. Press `Esc` to cancel.
+In `/commands-settings`, choose **Turn off translation** to disable translation without deleting the cache. Choose **Clear translation cache** and confirm to clear translations for all plugins and languages (including legacy model-specific caches) without changing settings. Translating again may incur model charges. Press `Esc` to cancel.
 
 ### Troubleshooting
 
