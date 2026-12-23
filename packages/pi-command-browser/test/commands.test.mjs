@@ -173,6 +173,35 @@ const registry = {
 		return { stopReason, content: [{ type: "text", text }], errorMessage: "private provider detail" };
 	},
 };
+test("argument cache reuses translations across models, isolates plugins and languages, and preserves entries on failure", async () => {
+	const cacheDir = mkdtempSync(join(tmpdir(), "arguments-cache-"));
+	const settings = { ...config, cacheDir };
+	const suggestions = [["plugin-a", structuredClone(args)]];
+	try {
+		const cacheRegistry = { ...registry, async complete(_model, request) {
+			const originals = Object.values(JSON.parse(request.messages[0].content));
+			return { stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ ...originals.map(s => `译 ${s}`) }) }] };
+		} };
+		await translate(cacheRegistry, settings, [], signal, false, suggestions);
+		await assert.rejects(translate({ find: () => undefined }, settings, [], signal, false, [["plugin-b", args]]), { message: "Model not found" });
+		assert.equal((await translate({}, { ...settings, provider: "other", model: "other" }, [], signal, false, suggestions)).translations.size, args.length);
+		await assert.rejects(translate({ find: () => undefined }, { ...settings, language: "fr" }, [], signal, false, suggestions), { message: "Model not found" });
+		await assert.rejects(translate({ find: () => undefined }, { ...settings, model: "other" }, [], signal, true, suggestions), { message: "Model not found" });
+		const replacement = { find: () => ({ provider: "other", id: "other" }), async complete(selected, request) {
+			assert.equal(selected.provider, "other");
+			assert.equal(selected.id, "other");
+			const originals = Object.values(JSON.parse(request.messages[0].content));
+			return { stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ ...originals.map(s => `新模型 ${s}`) }) }] };
+		} };
+		await translate(replacement, { ...settings, provider: "other", model: "other" }, [], signal, true, suggestions);
+		assert.match((await translate({}, settings, [], signal, false, suggestions)).translations.get(suggestions[0][1][0]), /^新模型 /);
+		assert.equal(readdirSync(cacheDir).length, 1);
+		assert.equal((await translate({ find: () => undefined }, settings, [], signal, false, structuredClone(suggestions))).translations.size, args.length);
+	} finally {
+		rmSync(cacheDir, { recursive: true });
+	}
+});
+
 const cacheDir = mkdtempSync(join(tmpdir(), "commands-cache-"));
 const settings = { ...config, cacheDir };
 try {
@@ -186,7 +215,7 @@ try {
 	const files = readdirSync(cacheDir).map(file => JSON.parse(readFileSync(join(cacheDir, file), "utf8")));
 	assert.equal(files.length, 2);
 	assert.deepEqual(files.find(f => f.plugin === pkg.source).commands.usage, { original: "Show usage", translation: "查看用量" });
-	const offline = await translate({}, settings, structuredClone(both), signal);
+	const offline = await translate({}, { ...settings, provider: "other", model: "other" }, structuredClone(both), signal);
 	assert.deepEqual([...offline.translations.values()], ["查看用量", "查看用量"]);
 	output = undefined;
 	other.description = "Changed";
@@ -199,7 +228,7 @@ try {
 	assert.deepEqual(calls[3], ["Changed", "New"]);
 	await translate(registry, { ...settings, language: "fr" }, both, signal);
 	assert.deepEqual(calls[4], ["Show usage", "Changed", "New"]);
-	await assert.rejects(translate(registry, { ...settings, model: "missing" }, both, signal), { message: "Model not found" });
+	await assert.rejects(translate(registry, { ...settings, model: "missing" }, both, signal, true), { message: "Model not found" });
 	for ([stopReason, output] of [["error", ""], ["length", ""], ["stop", "private response"]]) {
 		const message = { error: "Model request failed", length: "Model output truncated", stop: "Invalid model JSON" }[stopReason];
 		await assert.rejects(translate(registry, settings, [groups[0]], signal, true), { message });
@@ -217,10 +246,21 @@ try {
 	await translate(registry, settings, [groups[0]], signal, true);
 	assert.equal((await translate({}, settings, both, signal)).translations.get(usage), "新版译文");
 	output = undefined;
-	const withArgs = await translate(registry, settings, [groups[0]], signal, false, args);
+	const withArgs = await translate(registry, settings, [groups[0]], signal, false, [[groups[0][0], args]]);
 	assert.deepEqual(calls.at(-1), ["Show statistics", "Config"]);
 	assert.equal(withArgs.translations.get(args[0]), "译文 Show statistics");
-	for (const file of readdirSync(cacheDir)) assert.doesNotMatch(readFileSync(join(cacheDir, file), "utf8"), /Show statistics|"Config"/);
+	const argumentGroups = [[groups[0][0], structuredClone(args)]];
+	const beforeArguments = calls.length;
+	const reusedArgs = await translate({}, settings, [], signal, false, argumentGroups);
+	assert.equal(reusedArgs.translations.get(argumentGroups[0][1][0]), "译文 Show statistics");
+	assert.equal(calls.length, beforeArguments);
+	argumentGroups[0][1][0].description = "Changed argument";
+	await translate(registry, settings, [], signal, false, argumentGroups);
+	assert.deepEqual(calls.at(-1), ["Changed argument"]);
+	await translate(registry, settings, [], signal, true, [[groups[0][0], [args[1]]]]);
+	assert.deepEqual(calls.at(-1), ["Config"]);
+	await translate({}, settings, [groups[0]], signal);
+	assert.equal((await translate({}, settings, [], signal, false, argumentGroups)).translations.size, 2);
 
 	const day = 86_400_000;
 	const old = new Date(Date.now() - 31 * day);
@@ -454,7 +494,19 @@ test("Pi overlay expands on demand, ignores late replies and fills the editor", 
 	start({}, context);
 	await command.handler("pi-blackhole", context);
 	assert.equal(editor, "/blackhole settings");
-	for (const file of readdirSync(join(agent, "pi-command-browser", "translations"))) {
-		assert.doesNotMatch(readFileSync(join(agent, "pi-command-browser", "translations", file), "utf8"), /Open configuration overlay|Display changelog/);
-	}
+	const beforeReopen = translatedBatches.length;
+	context.ui.custom = async factory => {
+		const panel = factory(tui, theme, getKeybindings(), () => {});
+		panel.handleInput("t");
+		await new Promise(resolve => setImmediate(resolve));
+		panel.handleInput("j");
+		panel.handleInput("a");
+		await new Promise(resolve => setImmediate(resolve));
+		panel.handleInput("t");
+		await new Promise(resolve => setImmediate(resolve));
+		assert.match(panel.render(110).join("\n"), /settings  译 Open configuration overlay/);
+		assert.equal(translatedBatches.length, beforeReopen);
+		panel.dispose();
+	};
+	await command.handler("pi-blackhole", context);
 });

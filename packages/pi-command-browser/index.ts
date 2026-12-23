@@ -291,7 +291,7 @@ async function showCommands(ctx: ExtensionCommandContext, plugins: CommandGroups
 					const plugins = force ? scope : scope.filter(([, cmds]) => cmds.some(missing));
 					const items = [...expanded.values()].flat().filter(item => force || missing(item));
 					const result = await translate(ctx.modelRegistry, config, plugins,
-						AbortSignal.any([request.signal, timeout]), force, items);
+						AbortSignal.any([request.signal, timeout]), force, [...Map.groupBy(items, pluginName)]);
 					if (request.signal.aborted) return;
 					for (const [cmd, value] of result.translations) translations.set(cmd, value);
 					translated = true;

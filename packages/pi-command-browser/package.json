@@ -1,6 +1,6 @@
 {
   "name": "@euoao/pi-command-browser",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "MIT",
   "description": "Browse Pi extension commands by plugin, search descriptions and optionally translate them.",
   "repository": {
