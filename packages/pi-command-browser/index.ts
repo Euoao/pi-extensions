@@ -16,9 +16,12 @@ export async function getArguments(provider: AutocompleteProvider, command: Slas
 		// Pi mixes subcommands, file completions and resource identifiers in the same list.
 		if (trigger === "@" || /[/\\]/.test(value) || /^(?:npm|git):/i.test(value.trimStart())) return [];
 		if (!value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return [];
+		const argumentLabel = clean(label ?? "") || value;
+		const help = description && clean(description);
+		// Some extensions put all help text in the label, without a description.
 		return [{
-			...command, name: `${command.name} ${value}`, argumentLabel: clean(label ?? "") || value,
-			description: description && clean(description),
+			...command, name: `${command.name} ${value}`, argumentLabel: help ? argumentLabel : value,
+			description: help || (argumentLabel !== value ? argumentLabel : undefined),
 		}];
 	});
 }

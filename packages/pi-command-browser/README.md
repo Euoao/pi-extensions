@@ -66,6 +66,8 @@ Translation is **off by default**. Browsing and searching never require a model 
 2. Enter a target language, for example `简体中文`, `English`, or `ja`.
 3. Open `/commands` and press `t` to view translations. If expanding a command reveals untranslated descriptions, `t Translate missing` fills in only those gaps. Once translations are complete, `t` switches back to the originals. Use `r` or click **[r Retranslate]** to bypass the cache.
 
+If a suggestion has no description, its display label is used as help text when it differs from the completion value. That help can be translated; the actual subcommand value stays visible and is unchanged when filled into the editor.
+
 **To translate just one plugin, open its details first.** Searching inside the overlay only filters what you see. In the overview, translation covers every plugin included by the initial `/commands [filter]` command.
 
 The selected model receives descriptions, not your conversation, search terms, or plugin paths. Expanding a command never triggers translation. When you turn on translation or press `r` in either view, descriptions of expanded suggestions are included. These may contain dynamic data; their translations are kept in memory only. Provider charges may apply. If a request fails, existing cached translations are preserved.
