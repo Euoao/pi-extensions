@@ -163,32 +163,8 @@ export async function translate(registry: ModelRegistry, settings: TranslationSe
 		const id = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 		const path = join(cacheDir, `${id}.json`);
 		let cached;
-		let migrated = false;
 		try {
-			try {
-				cached = JSON.parse(readFileSync(path, "utf8"));
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-				const files = readdirSync(cacheDir).filter(name => /^[a-f0-9]{64}\.json$/.test(name))
-					.map(name => ({ path: join(cacheDir, name), file: lstatSync(join(cacheDir, name)) }))
-					.filter(({ file }) => file.isFile()).sort((a, b) => a.file.mtimeMs - b.file.mtimeMs);
-				// Merge legacy model-specific caches, with the most recently used entries winning.
-				for (const file of files) {
-					let legacy;
-					try {
-						legacy = JSON.parse(readFileSync(file.path, "utf8"));
-					} catch (error) {
-						if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
-						throw error;
-					}
-					if (legacy?.plugin !== plugin || legacy.language !== config.language) continue;
-					cached = {
-						commands: { ...cached?.commands, ...legacy.commands },
-						arguments: { ...cached?.arguments, ...legacy.arguments },
-					};
-					migrated = true;
-				}
-			}
+			cached = JSON.parse(readFileSync(path, "utf8"));
 		} catch (error) {
 			if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT" && !force) {
 				throw new TranslationError("Cache read failed");
@@ -196,7 +172,7 @@ export async function translate(registry: ModelRegistry, settings: TranslationSe
 		}
 		const entries = commands.filter(c => c.description?.trim());
 		const argumentEntries = (argumentsByPlugin.get(plugin) ?? []).filter(c => c.description?.trim());
-		let changed = migrated;
+		let changed = false;
 		let reused = false;
 		for (const [items, saved] of [[entries, cached?.commands], [argumentEntries, cached?.arguments]] as const) {
 			for (const cmd of items) {
@@ -210,7 +186,7 @@ export async function translate(registry: ModelRegistry, settings: TranslationSe
 				}
 			}
 		}
-		if (reused && !migrated) {
+		if (reused) {
 			// File mtime tracks last use without rewriting the cached translations.
 			const now = new Date();
 			try {

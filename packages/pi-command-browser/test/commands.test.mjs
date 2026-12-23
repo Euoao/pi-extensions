@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -198,40 +197,6 @@ test("argument cache reuses translations across models, isolates plugins and lan
 		assert.match((await translate({}, settings, [], signal, false, suggestions)).translations.get(suggestions[0][1][0]), /^新模型 /);
 		assert.equal(readdirSync(cacheDir).length, 1);
 		assert.equal((await translate({ find: () => undefined }, settings, [], signal, false, structuredClone(suggestions))).translations.size, args.length);
-	} finally {
-		rmSync(cacheDir, { recursive: true });
-	}
-});
-
-test("legacy model caches migrate across providers without requests and preserve unexpanded arguments", async () => {
-	const cacheDir = mkdtempSync(join(tmpdir(), "legacy-cache-"));
-	const settings = { ...config, provider: "new", model: "new", cacheDir };
-	const plugin = groups[0][0];
-	const save = (model, commands, arguments_) => {
-		const identity = { plugin, ...config, model };
-		const id = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
-		const path = join(cacheDir, `${id}.json`);
-		writeFileSync(path, JSON.stringify({ ...identity, commands, arguments: arguments_ }));
-		return path;
-	};
-	try {
-		const old = save("old", { usage: { original: usage.description, translation: "旧译文" } }, {
-			[args[0].name]: { original: args[0].description, translation: "统计译文" },
-		});
-		utimesSync(old, new Date(0), new Date(0));
-		save("recent", { usage: { original: usage.description, translation: "新译文" } }, {
-			[args[1].name]: { original: args[1].description, translation: "配置译文" },
-		});
-		writeFileSync(join(cacheDir, "b".repeat(64) + ".json"), "{");
-		const reused = await translate({}, settings, groups, signal);
-		assert.equal(reused.saveFailed, false);
-		assert.equal(reused.translations.get(usage), "新译文");
-		assert.deepEqual([...(await translate({}, settings, [], signal, false, [[plugin, args]])).translations.values()], ["统计译文", "配置译文"]);
-		const migrated = readdirSync(cacheDir).map(name => {
-			try { return JSON.parse(readFileSync(join(cacheDir, name), "utf8")); } catch { return undefined; }
-		}).find(file => file?.plugin === plugin && !file.model);
-		assert.ok(migrated);
-		assert.equal(migrated.provider, undefined);
 	} finally {
 		rmSync(cacheDir, { recursive: true });
 	}
